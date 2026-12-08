@@ -2,7 +2,12 @@ import { z } from "zod";
 
 import lockJson from "../../rh.lock.json" with { type: "json" };
 
-export const RH_TARGETS = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "universal-apple-darwin"] as const;
+export const RH_TARGETS = [
+  "x86_64-unknown-linux-gnu",
+  "aarch64-unknown-linux-gnu",
+  "universal-apple-darwin",
+  "x86_64-pc-windows-msvc",
+] as const;
 export type RhTarget = (typeof RH_TARGETS)[number];
 
 const RhAsset = z.object({ asset: z.string(), sha256: z.string().regex(/^[0-9a-f]{64}$/, "expected a lowercase hex SHA-256") });
@@ -16,6 +21,7 @@ export const RhLock = z
       "x86_64-unknown-linux-gnu": RhAsset,
       "aarch64-unknown-linux-gnu": RhAsset,
       "universal-apple-darwin": RhAsset,
+      "x86_64-pc-windows-msvc": RhAsset,
     }),
   })
   .superRefine((lock, ctx) => {
@@ -37,6 +43,7 @@ export function isRhTarget(value: string): value is RhTarget {
 /** The archive that runs on this platform; macOS gets the universal binary. Null where rh has no native build. */
 export function rhTargetFor(platform: NodeJS.Platform, arch: string): RhTarget | null {
   if (platform === "darwin") return "universal-apple-darwin";
+  if (platform === "win32") return arch === "x64" ? "x86_64-pc-windows-msvc" : null;
   if (platform !== "linux") return null;
   if (arch === "x64") return "x86_64-unknown-linux-gnu";
   if (arch === "arm64") return "aarch64-unknown-linux-gnu";

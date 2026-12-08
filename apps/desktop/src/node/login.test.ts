@@ -57,7 +57,8 @@ describe("mintLoginCode", () => {
     return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   };
 
-  it("sends the request with the fetch it is given, so a packaged app can use the window's certificate trust", async () => {
+  describe.skipIf(process.platform === "win32")("unix token-path flow", () => {
+    it("sends the request with the fetch it is given, so a packaged app can use the window's certificate trust", async () => {
     const calls: { url: string; authorization: string | null; redirect: RequestRedirect | undefined }[] = [];
     const given: typeof fetch = async (input, init) => {
       calls.push({ url: String(input), authorization: new Headers(init?.headers).get("authorization"), redirect: init?.redirect });
@@ -134,5 +135,53 @@ describe("mintLoginCode", () => {
     } finally {
       await new Promise((resolve) => elsewhere.close(resolve));
     }
+  });
+  });
+
+  it("asks rh auth token directly on win32 so the runtime checks the Windows ACL on the handle", async () => {
+    const origin = await node(200, { code: "win-one-time-code", expiresInSecs: 60 });
+    const invocations: Array<{ file: string; args: readonly string[] }> = [];
+    const code = await mintLoginCode(origin, {
+      rh: "C:\\Program Files\\RivetHub\\resources\\rh\\rh.exe",
+      platform: "win32",
+      run: async (file, args) => {
+        invocations.push({ file, args });
+        return { stdout: "win-owner-token-xyz\r\n" };
+      },
+    });
+    expect(code).toBe("win-one-time-code");
+    expect(invocations).toEqual([
+      { file: "C:\\Program Files\\RivetHub\\resources\\rh\\rh.exe", args: ["auth", "token"] },
+    ]);
+    expect(seen).toEqual([{ authorization: "Bearer win-owner-token-xyz", path: "POST /api/auth/login-codes" }]);
+  });
+
+  it("returns null on win32 when rh auth token fails or prints a malformed token", async () => {
+    const origin = await node(200, { code: "win-one-time-code", expiresInSecs: 60 });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const badCalls: Array<readonly string[]> = [];
+    expect(
+      await mintLoginCode(origin, {
+        rh: "rh.exe",
+        platform: "win32",
+        run: async () => {
+          throw new Error("shared ACL");
+        },
+      }),
+    ).toBeNull();
+    expect(
+      await mintLoginCode(origin, {
+        rh: "rh.exe",
+        platform: "win32",
+        run: async (_file, args) => {
+          badCalls.push(args);
+          return { stdout: "BAD_SECRET1 BAD_SECRET2\r\n" };
+        },
+      }),
+    ).toBeNull();
+    expect(badCalls).toEqual([["auth", "token"]]);
+    expect(seen).toEqual([]);
+    expect(JSON.stringify(logged.mock.calls)).not.toMatch(/BAD_SECRET/);
+    logged.mockRestore();
   });
 });
