@@ -1,18 +1,22 @@
 {
   "repository": "Rivethub/rivethub-runtime",
-  "version": "0.8.3",
+  "version": "0.8.20",
   "targets": {
     "x86_64-unknown-linux-gnu": {
-      "asset": "rh-0.8.3-x86_64-unknown-linux-gnu.tar.gz",
-      "sha256": "aff000de3c55f87260bb4f1593195f96d7218fb6468870e04716a8682af9fdda"
+      "asset": "rh-0.8.20-x86_64-unknown-linux-gnu.tar.gz",
+      "sha256": "6922c8d8c93daa60f9d69ed4fe008535721e157e4987d8eaf542253da5a78376"
     },
     "aarch64-unknown-linux-gnu": {
-      "asset": "rh-0.8.3-aarch64-unknown-linux-gnu.tar.gz",
-      "sha256": "ca8e21106f7559373245895bbbaa22acefba640d89715bb1c472a3b6a2431757"
+      "asset": "rh-0.8.20-aarch64-unknown-linux-gnu.tar.gz",
+      "sha256": "52f0c0afb881d411e2db5009fe35530ff2d1f3709ae80606307460060111c616"
     },
     "universal-apple-darwin": {
-      "asset": "rh-0.8.3-universal-apple-darwin.tar.gz",
-      "sha256": "8876775a4c8bbacc1579277494eb29bfb8b3360c5b38096835a1bd8ee3da6efc"
+      "asset": "rh-0.8.20-universal-apple-darwin.tar.gz",
+      "sha256": "7d4d41dbe9f4ff0d7888f62032c72a0a80215ab28465e09692cd3c99db8e0a34"
+    },
+    "x86_64-pc-windows-msvc": {
+      "asset": "rh-0.8.20-x86_64-pc-windows-msvc.tar.gz",
+      "sha256": "74013d66c6e0e8919e5c10030ebc461ffdd6d0217096c34202e302951e312f5c"
     }
   }
 }
