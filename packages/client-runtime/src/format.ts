@@ -103,6 +103,8 @@ export const harnessNames: Record<string, string> = {
   "claude-code": "Claude Code",
   codex: "Codex",
   "grok-build": "Grok Build",
+  grokbot: "Grokbot",
+  "grok.com": "Grok (web)",
   cursor: "Cursor",
   opencode: "OpenCode",
   dsh: "DeepSeek Harness",
