@@ -17,11 +17,12 @@ export interface BundledResources {
 }
 
 /** The bundled payload of a packaged app. Main passes `process.resourcesPath`. */
-export function bundledResources(resourcesDir: string): BundledResources {
+export function bundledResources(resourcesDir: string, platform: NodeJS.Platform = process.platform): BundledResources {
   const rhDir = path.join(resourcesDir, RESOURCE_DIRS.rh);
+  const ext = platform === "win32" ? ".exe" : "";
   return {
-    rh: path.join(rhDir, "rh"),
-    rivethubMigrate: path.join(rhDir, "rivethub-migrate"),
+    rh: path.join(rhDir, `rh${ext}`),
+    rivethubMigrate: path.join(rhDir, `rivethub-migrate${ext}`),
     rhLicense: path.join(rhDir, "LICENSE"),
     web: path.join(resourcesDir, RESOURCE_DIRS.web),
   };

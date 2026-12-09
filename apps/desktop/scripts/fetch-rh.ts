@@ -22,6 +22,17 @@ const desktopDir = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 export const STAGE_DIR = path.join(desktopDir, "prod-resources", "rh");
 /** What is staged from the archive, with its mode. rh is Apache-2.0, so its LICENSE ships with it. */
 export const STAGED_FILES = { rh: 0o755, "rivethub-migrate": 0o755, LICENSE: 0o644 } as const;
+export const WINDOWS_STAGED_FILES = { "rh.exe": 0o755, "rivethub-migrate.exe": 0o755, LICENSE: 0o644 } as const;
+
+export function stagedFilesFor(target: RhTarget): Record<string, number> {
+  return target === "x86_64-pc-windows-msvc" ? WINDOWS_STAGED_FILES : STAGED_FILES;
+}
+
+export function tarExecutable(platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env): string {
+  if (platform !== "win32") return "tar";
+  const systemRoot = env["SystemRoot"]?.trim() || env["SYSTEMROOT"]?.trim() || "C:\\Windows";
+  return path.win32.join(systemRoot, "System32", "tar.exe");
+}
 const SUMS = "SHA256SUMS";
 export const MAX_DOWNLOAD_BYTES = 256 * 2 ** 20;
 export const MAX_FILE_BYTES = 256 * 2 ** 20;
@@ -62,7 +73,7 @@ export async function fetchRh({ lock, target, cacheDir, stageDir, download = htt
       await rm(tmp, { recursive: true, force: true });
     }
   }
-  await stage(path.join(entry, asset), stageDir, maxFileBytes);
+  await stage(path.join(entry, asset), target, stageDir, maxFileBytes);
   return { fromCache };
 }
 
@@ -74,23 +85,26 @@ async function verify(dir: string, asset: string, pinned: string): Promise<void>
   if (checked.sha256 !== pinned) throw new Error(`${asset} does not match rh.lock.json: pinned ${pinned}, got ${checked.sha256}`);
 }
 
-async function stage(archive: string, stageDir: string, maxFileBytes: number): Promise<void> {
-  const members = (await run("tar", ["-tzf", archive])).split("\n");
+async function stage(archive: string, target: RhTarget, stageDir: string, maxFileBytes: number): Promise<void> {
+  const tarBin = tarExecutable();
+  const archiveDir = path.dirname(archive);
+  const archiveName = path.basename(archive);
+  const members = (await run(tarBin, ["-tzf", archiveName], archiveDir)).split(/\r?\n/u);
   const picks = await Promise.all(
-    Object.entries(STAGED_FILES).map(async ([name, mode]) => {
+    Object.entries(stagedFilesFor(target)).map(async ([name, mode]) => {
       const found = members.filter((member) => member === name || member === `./${name}`);
-      if (found.length !== 1) throw new Error(`${path.basename(archive)} should hold one ${name} at its top level, found ${found.length}`);
-      const listed = (await run("tar", ["--no-recursion", "-tvzf", archive, found[0]!])).split("\n").filter(Boolean);
-      if (listed.length !== 1) throw new Error(`${path.basename(archive)} should hold one ${name} at its top level, found ${listed.length}`);
-      if (!listed[0]!.startsWith("-")) throw new Error(`${name} in ${path.basename(archive)} is not a regular file`);
+      if (found.length !== 1) throw new Error(`${archiveName} should hold one ${name} at its top level, found ${found.length}`);
+      const listed = (await run(tarBin, ["--no-recursion", "-tvzf", archiveName, found[0]!], archiveDir)).split(/\r?\n/u).filter(Boolean);
+      if (listed.length !== 1) throw new Error(`${archiveName} should hold one ${name} at its top level, found ${listed.length}`);
+      if (!listed[0]!.startsWith("-")) throw new Error(`${name} in ${archiveName} is not a regular file`);
       return { name, mode, member: found[0]! };
     }),
   );
   await mkdir(path.dirname(stageDir), { recursive: true });
   const tmp = await mkdtemp(`${stageDir}.tmp-`);
   try {
-    for (const { name, mode, member } of picks) await extract(archive, member, path.join(tmp, name), mode, maxFileBytes);
-    await chmod(tmp, 0o755);
+    for (const { name, mode, member } of picks) await extract(archiveDir, archiveName, member, path.join(tmp, name), mode, maxFileBytes);
+    if (process.platform !== "win32") await chmod(tmp, 0o755);
     await rm(stageDir, { recursive: true, force: true });
     await rename(tmp, stageDir);
   } finally {
@@ -99,23 +113,23 @@ async function stage(archive: string, stageDir: string, maxFileBytes: number): P
 }
 
 /** Writes one archive member to `dest`, stopping tar once more than `maxBytes` come out. */
-async function extract(archive: string, member: string, dest: string, mode: number, maxBytes: number): Promise<void> {
-  const tar = spawn("tar", ["--no-recursion", "-xzOf", archive, member], { stdio: ["ignore", "pipe", "pipe"] });
+async function extract(archiveDir: string, archiveName: string, member: string, dest: string, mode: number, maxBytes: number): Promise<void> {
+  const tar = spawn(tarExecutable(), ["--no-recursion", "-xzOf", archiveName, member], { cwd: archiveDir, stdio: ["ignore", "pipe", "pipe"] });
   let stderr = "";
   tar.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
-  const copied = pipeline(tar.stdout, atMost(maxBytes, `${member} in ${path.basename(archive)}`), createWriteStream(dest, { flags: "wx" })).catch(
+  const copied = pipeline(tar.stdout, atMost(maxBytes, `${member} in ${archiveName}`), createWriteStream(dest, { flags: "wx" })).catch(
     (error: unknown) => {
       tar.kill();
       throw error;
     },
   );
   const [[code]] = await Promise.all([once(tar, "close") as Promise<[number | null]>, copied]);
-  if (code !== 0) throw new Error(`tar could not extract ${member} from ${path.basename(archive)}: ${stderr.trim()}`);
-  await chmod(dest, mode);
+  if (code !== 0) throw new Error(`tar could not extract ${member} from ${archiveName}: ${stderr.trim()}`);
+  if (process.platform !== "win32") await chmod(dest, mode);
 }
 
-async function run(command: string, args: string[]): Promise<string> {
-  return (await promisify(execFile)(command, args, { maxBuffer: 1 << 20 })).stdout;
+async function run(command: string, args: string[], cwd?: string): Promise<string> {
+  return (await promisify(execFile)(command, args, { cwd, maxBuffer: 1 << 20 })).stdout;
 }
 
 /** GETs `url` over https only, following at most five redirects that stay on https, and writes at most `maxBytes` to `dest`. */
@@ -157,7 +171,11 @@ async function main(): Promise<void> {
   const { values } = parseArgs({ options: { target: { type: "string" }, "cache-dir": { type: "string" } } });
   const target = values.target ?? rhTargetFor(process.platform, process.arch);
   if (target === null || !isRhTarget(target)) throw new Error(`no rh build for ${values.target ?? `${process.platform}-${process.arch}`}; pass --target`);
-  const cacheDir = values["cache-dir"] ?? path.join(process.env["XDG_CACHE_HOME"] ?? path.join(homedir(), ".cache"), "rivethub", "rh");
+  const defaultCacheBase =
+    process.platform === "win32"
+      ? (process.env["LOCALAPPDATA"]?.trim() || path.join(homedir(), ".cache"))
+      : (process.env["XDG_CACHE_HOME"]?.trim() || path.join(homedir(), ".cache"));
+  const cacheDir = values["cache-dir"] ?? path.join(defaultCacheBase, "rivethub", "rh");
   const { fromCache } = await fetchRh({ lock: rhLock, target, cacheDir, stageDir: STAGE_DIR });
   console.log(`rh ${rhLock.version} (${target}) staged in ${path.relative(process.cwd(), STAGE_DIR) || "."}${fromCache ? " from cache" : ""}`);
 }

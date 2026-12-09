@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { access, chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createServer as createHttpServer, type IncomingMessage, type RequestListener, type Server, type ServerResponse } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import type { AddressInfo } from "node:net";
@@ -7,12 +7,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+import { gzipSync } from "node:zlib";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { sha256File } from "@rivethub/shared/sha256sums";
 
+import { bundledResources } from "../src/bundle/layout";
 import { RhLock, rhLock, rhTargetFor } from "../src/rh/rhLock";
-import { fetchRh, type Download } from "./fetch-rh";
+import { fetchRh, tarExecutable, type Download } from "./fetch-rh";
 
 const exec = promisify(execFile);
 const TARGET = "x86_64-unknown-linux-gnu";
@@ -23,20 +25,51 @@ let fixtures: string;
 let archive: string;
 let archiveSha: string;
 
+function makeUstarTarGz(members: Record<string, string | { symlink: string }>): Buffer {
+  const chunks: Buffer[] = [];
+  for (const [name, body] of Object.entries(members)) {
+    const header = Buffer.alloc(512);
+    header.write(name, 0, 100, "utf8");
+    const isLink = typeof body !== "string";
+    const data = isLink ? Buffer.alloc(0) : Buffer.from(body, "utf8");
+    header.write(isLink ? "0000777\0" : "0000755\0", 100, 8, "ascii");
+    header.write("0000000\0", 108, 8, "ascii");
+    header.write("0000000\0", 116, 8, "ascii");
+    header.write(`${data.length.toString(8).padStart(11, "0")}\0`, 124, 12, "ascii");
+    header.write("00000000000\0", 136, 12, "ascii");
+    header.fill(0x20, 148, 156);
+    header.write(isLink ? "2" : "0", 156, 1, "ascii");
+    if (isLink) header.write(body.symlink, 157, 100, "utf8");
+    header.write("ustar\0", 257, 6, "ascii");
+    header.write("00", 263, 2, "ascii");
+    let sum = 0;
+    for (let i = 0; i < 512; i++) sum += header[i]!;
+    header.write(`${sum.toString(8).padStart(6, "0")}\0 `, 148, 8, "ascii");
+    chunks.push(header);
+    if (data.length > 0) {
+      chunks.push(data);
+      const pad = (512 - (data.length % 512)) % 512;
+      if (pad > 0) chunks.push(Buffer.alloc(pad));
+    }
+  }
+  chunks.push(Buffer.alloc(1024));
+  return gzipSync(Buffer.concat(chunks));
+}
+
 /** Members are files at mode 0755, or `{ symlink: target }`. */
 async function makeArchive(name: string, members: Record<string, string | { symlink: string }>): Promise<string> {
+  const file = path.join(fixtures, name);
+  if (Object.values(members).some((body) => typeof body !== "string")) {
+    await writeFile(file, makeUstarTarGz(members));
+    return file;
+  }
   const src = path.join(fixtures, `${name}-src`);
   await mkdir(src, { recursive: true });
   for (const [member, body] of Object.entries(members)) {
-    if (typeof body !== "string") {
-      await symlink(body.symlink, path.join(src, member));
-      continue;
-    }
-    await writeFile(path.join(src, member), body);
-    await chmod(path.join(src, member), 0o755);
+    await writeFile(path.join(src, member), body as string);
+    if (process.platform !== "win32") await chmod(path.join(src, member), 0o755);
   }
-  const file = path.join(fixtures, name);
-  await exec("tar", ["-czf", file, "-C", src, ...Object.keys(members)]);
+  await exec(tarExecutable(), ["-czf", path.basename(file), "-C", path.basename(src), ...Object.keys(members)], { cwd: fixtures });
   return file;
 }
 
@@ -61,7 +94,7 @@ beforeEach(async () => {
 });
 afterEach(() => rm(work, { recursive: true, force: true }));
 
-function lockPinning(sha256: string): RhLock {
+function lockPinning(sha256: string, winSha256 = OTHER): RhLock {
   return RhLock.parse({
     repository: "Rivethub/rivethub-runtime",
     version: "9.9.9",
@@ -69,18 +102,20 @@ function lockPinning(sha256: string): RhLock {
       "x86_64-unknown-linux-gnu": { asset: ASSET, sha256 },
       "aarch64-unknown-linux-gnu": { asset: "rh-9.9.9-aarch64-unknown-linux-gnu.tar.gz", sha256: OTHER },
       "universal-apple-darwin": { asset: "rh-9.9.9-universal-apple-darwin.tar.gz", sha256: OTHER },
+      "x86_64-pc-windows-msvc": { asset: "rh-9.9.9-x86_64-pc-windows-msvc.tar.gz", sha256: winSha256 },
     },
   });
 }
 
 /** A release server in a map: file name → local file or SHA256SUMS text. Records every URL asked for. */
-function fakeRelease(files: { archive?: string; sums: string }): Download & { urls: string[] } {
+function fakeRelease(files: { archive?: string; asset?: string; sums: string }): Download & { urls: string[] } {
   const urls: string[] = [];
+  const assetName = files.asset ?? ASSET;
   const download = async (url: string, dest: string) => {
     urls.push(url);
     const name = url.slice(url.lastIndexOf("/") + 1);
     if (name === "SHA256SUMS") return writeFile(dest, files.sums);
-    if (name === ASSET) return writeFile(dest, await readFile(files.archive ?? archive));
+    if (name === assetName) return writeFile(dest, await readFile(files.archive ?? archive));
     throw new Error(`404 ${url}`);
   };
   return Object.assign(download, { urls });
@@ -100,13 +135,34 @@ describe("fetchRh", () => {
       `https://github.com/Rivethub/rivethub-runtime/releases/download/v9.9.9/${ASSET}`,
       "https://github.com/Rivethub/rivethub-runtime/releases/download/v9.9.9/SHA256SUMS",
     ]);
-    expect((await exec(staged("rh"), ["version"])).stdout).toBe("RivetHub v9.9.9\n");
-    expect((await exec(staged("rivethub-migrate"))).stdout).toBe("migrate\n");
+    if (process.platform !== "win32") {
+      expect((await exec(staged("rh"), ["version"])).stdout).toBe("RivetHub v9.9.9\n");
+      expect((await exec(staged("rivethub-migrate"))).stdout).toBe("migrate\n");
+    }
     expect(await readFile(staged("LICENSE"), "utf8")).toBe("license\n");
     expect(await readdir(stageDir)).toEqual(["LICENSE", "rh", "rivethub-migrate"]);
   });
 
-  it("makes the stage readable by everyone: the directory and binaries 0755, LICENSE 0644", async () => {
+  it("stages rh.exe, rivethub-migrate.exe, and LICENSE for x86_64-pc-windows-msvc", async () => {
+    const winAsset = "rh-9.9.9-x86_64-pc-windows-msvc.tar.gz";
+    const winArchive = await makeArchive(winAsset, {
+      "rh.exe": "windows-rh-binary",
+      "rivethub-migrate.exe": "windows-migrate-binary",
+      LICENSE: "license\n",
+    });
+    const winSha = await sha256File(winArchive);
+    const release = fakeRelease({ archive: winArchive, asset: winAsset, sums: sumsLine(winSha, winAsset) });
+
+    await expect(
+      fetchRh({ lock: lockPinning(OTHER, winSha), target: "x86_64-pc-windows-msvc", cacheDir, stageDir, download: release }),
+    ).resolves.toEqual({ fromCache: false });
+    expect(await readFile(staged("rh.exe"), "utf8")).toBe("windows-rh-binary");
+    expect(await readFile(staged("rivethub-migrate.exe"), "utf8")).toBe("windows-migrate-binary");
+    expect(await readFile(staged("LICENSE"), "utf8")).toBe("license\n");
+    expect(await readdir(stageDir)).toEqual(["LICENSE", "rh.exe", "rivethub-migrate.exe"]);
+  });
+
+  it.skipIf(process.platform === "win32")("makes the stage readable by everyone: the directory and binaries 0755, LICENSE 0644", async () => {
     await fetchRh({ lock: lockPinning(archiveSha), target: TARGET, cacheDir, stageDir, download: fakeRelease({ sums: sumsLine(archiveSha) }) });
 
     expect(await modeOf(stageDir)).toBe(0o755);
@@ -180,7 +236,11 @@ describe("fetchRh", () => {
     await writeFile(path.join(rhSrc, "LICENSE"), "license\n");
     await writeFile(path.join(evilSrc, "rh", "evil"), "echo evil\n");
     const joined = path.join(fixtures, "joined.tar.gz");
-    await exec("tar", ["-czf", joined, "-C", rhSrc, "rh", "rivethub-migrate", "LICENSE", "-C", evilSrc, "rh/evil"]);
+    await exec(
+      tarExecutable(),
+      ["-czf", path.basename(joined), "-C", path.basename(rhSrc), "rh", "rivethub-migrate", "LICENSE", "-C", path.relative(rhSrc, evilSrc), "rh/evil"],
+      { cwd: fixtures },
+    );
     const sha = await sha256File(joined);
 
     await fetchRh({ lock: lockPinning(sha), target: TARGET, cacheDir, stageDir, download: fakeRelease({ archive: joined, sums: sumsLine(sha) }) });
@@ -326,7 +386,7 @@ describe("rh.lock.json", () => {
   it("rejects an asset name that does not match its version and target", () => {
     const lock = structuredClone(rhLock);
     lock.targets["universal-apple-darwin"].asset = "rh-0.7.0-universal-apple-darwin.tar.gz";
-    expect(() => RhLock.parse(lock)).toThrow(/expected rh-0\.8\.3-universal-apple-darwin\.tar\.gz/);
+    expect(() => RhLock.parse(lock)).toThrow(new RegExp(`expected rh-${rhLock.version.replaceAll(".", "\\.")}-universal-apple-darwin\\.tar\\.gz`));
   });
 
   it("maps hosts to the archive that runs there", () => {
@@ -334,7 +394,19 @@ describe("rh.lock.json", () => {
     expect(rhTargetFor("linux", "arm64")).toBe("aarch64-unknown-linux-gnu");
     expect(rhTargetFor("darwin", "x64")).toBe("universal-apple-darwin");
     expect(rhTargetFor("darwin", "arm64")).toBe("universal-apple-darwin");
-    expect(rhTargetFor("win32", "x64")).toBeNull();
+    expect(rhTargetFor("win32", "x64")).toBe("x86_64-pc-windows-msvc");
+    expect(rhTargetFor("win32", "arm64")).toBeNull();
+  });
+});
+
+describe("bundledResources", () => {
+  it("resolves staged rh paths with .exe suffixes on win32", () => {
+    const win = bundledResources("/app/resources", "win32");
+    expect(win.rh).toBe(path.join("/app/resources", "rh", "rh.exe"));
+    expect(win.rivethubMigrate).toBe(path.join("/app/resources", "rh", "rivethub-migrate.exe"));
+    const linux = bundledResources("/app/resources", "linux");
+    expect(linux.rh).toBe(path.join("/app/resources", "rh", "rh"));
+    expect(linux.rivethubMigrate).toBe(path.join("/app/resources", "rh", "rivethub-migrate"));
   });
 });
 
