@@ -25,7 +25,7 @@ export const STAGED_FILES = { rh: 0o755, "rivethub-migrate": 0o755, LICENSE: 0o6
 export const WINDOWS_STAGED_FILES = { "rh.exe": 0o755, "rivethub-migrate.exe": 0o755, LICENSE: 0o644 } as const;
 
 export function stagedFilesFor(target: RhTarget): Record<string, number> {
-  return target.includes("-windows-") ? WINDOWS_STAGED_FILES : STAGED_FILES;
+  return target === "x86_64-pc-windows-msvc" ? WINDOWS_STAGED_FILES : STAGED_FILES;
 }
 
 export function tarExecutable(platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env): string {
@@ -173,8 +173,8 @@ async function main(): Promise<void> {
   if (target === null || !isRhTarget(target)) throw new Error(`no rh build for ${values.target ?? `${process.platform}-${process.arch}`}; pass --target`);
   const defaultCacheBase =
     process.platform === "win32"
-      ? (process.env["LOCALAPPDATA"] ?? path.join(homedir(), ".cache"))
-      : (process.env["XDG_CACHE_HOME"] ?? path.join(homedir(), ".cache"));
+      ? (process.env["LOCALAPPDATA"]?.trim() || path.join(homedir(), ".cache"))
+      : (process.env["XDG_CACHE_HOME"]?.trim() || path.join(homedir(), ".cache"));
   const cacheDir = values["cache-dir"] ?? path.join(defaultCacheBase, "rivethub", "rh");
   const { fromCache } = await fetchRh({ lock: rhLock, target, cacheDir, stageDir: STAGE_DIR });
   console.log(`rh ${rhLock.version} (${target}) staged in ${path.relative(process.cwd(), STAGE_DIR) || "."}${fromCache ? " from cache" : ""}`);

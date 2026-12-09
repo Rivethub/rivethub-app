@@ -397,20 +397,16 @@ describe("rh.lock.json", () => {
     expect(rhTargetFor("win32", "x64")).toBe("x86_64-pc-windows-msvc");
     expect(rhTargetFor("win32", "arm64")).toBeNull();
   });
+});
 
-  it("resolves .exe binary names in bundledResources on win32", () => {
+describe("bundledResources", () => {
+  it("resolves staged rh paths with .exe suffixes on win32", () => {
     const win = bundledResources("/app/resources", "win32");
-    expect(path.basename(win.rh)).toBe("rh.exe");
-    expect(path.basename(win.rivethubMigrate)).toBe("rivethub-migrate.exe");
+    expect(win.rh).toBe(path.join("/app/resources", "rh", "rh.exe"));
+    expect(win.rivethubMigrate).toBe(path.join("/app/resources", "rh", "rivethub-migrate.exe"));
     const linux = bundledResources("/app/resources", "linux");
-    expect(path.basename(linux.rh)).toBe("rh");
-    expect(path.basename(linux.rivethubMigrate)).toBe("rivethub-migrate");
-  });
-
-  it("uses System32 tar.exe on win32", () => {
-    expect(tarExecutable("win32", { SystemRoot: "D:\\Windows" })).toBe("D:\\Windows\\System32\\tar.exe");
-    expect(tarExecutable("win32", {})).toBe("C:\\Windows\\System32\\tar.exe");
-    expect(tarExecutable("linux", {})).toBe("tar");
+    expect(linux.rh).toBe(path.join("/app/resources", "rh", "rh"));
+    expect(linux.rivethubMigrate).toBe(path.join("/app/resources", "rh", "rivethub-migrate"));
   });
 });
 

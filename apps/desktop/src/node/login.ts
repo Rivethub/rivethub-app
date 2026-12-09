@@ -16,8 +16,10 @@ const LoginCode = z.object({ code: z.string().min(1) });
 export type RunRh = (
   file: string,
   args: readonly string[],
-  options: { env: NodeJS.ProcessEnv; timeout: number },
+  options: { env: NodeJS.ProcessEnv; timeout: number; windowsHide: boolean },
 ) => Promise<{ stdout: string }>;
+
+const defaultRun: RunRh = (file, args, opts) => execFileAsync(file, [...args], opts);
 
 export interface MintOptions {
   /** The rh binary: the bundled one in a packaged app, `rh` on PATH in development. */
@@ -65,16 +67,24 @@ export async function mintLoginCode(origin: string, options: MintOptions): Promi
 }
 
 async function readOwnerTokenFromRuntime(options: MintOptions): Promise<string> {
-  const run: RunRh = options.run ?? ((file, args, opts) => execFileAsync(file, [...args], opts));
-  const { stdout } = await run(options.rh, ["auth", "token"], { env: options.env ?? process.env, timeout: TIMEOUT_MS });
+  const run = options.run ?? defaultRun;
+  const { stdout } = await run(options.rh, ["auth", "token"], {
+    env: options.env ?? process.env,
+    timeout: TIMEOUT_MS,
+    windowsHide: true,
+  });
   const token = stdout.trim();
   if (!TOKEN_FORMAT.test(token)) throw new Error("rh auth token didn't print a base64url token");
   return token;
 }
 
 async function readOwnerTokenFromPath(options: MintOptions): Promise<string> {
-  const run: RunRh = options.run ?? ((file, args, opts) => execFileAsync(file, [...args], opts));
-  const { stdout } = await run(options.rh, ["auth", "token-path", "--json"], { env: options.env ?? process.env, timeout: TIMEOUT_MS });
+  const run = options.run ?? defaultRun;
+  const { stdout } = await run(options.rh, ["auth", "token-path", "--json"], {
+    env: options.env ?? process.env,
+    timeout: TIMEOUT_MS,
+    windowsHide: true,
+  });
   return readOwnerToken(TokenPath.parse(JSON.parse(stdout)).path);
 }
 
