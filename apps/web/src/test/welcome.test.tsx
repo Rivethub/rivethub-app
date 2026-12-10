@@ -94,15 +94,21 @@ describe("Welcome first-time flow", () => {
     expect(connectHarness).toHaveBeenCalledTimes(2);
     expect(screen.getByRole("status")).toHaveTextContent("OpenCode is connected for capture and MCP.");
 
-    // Store-scan harness only wires recall (not capture).
+    // Store-scan harness only wires recall (not capture) and labels honestly as MCP only.
     await user.click(screen.getByRole("button", { name: /Cursor/ }));
     await waitFor(() => {
       const tile = screen.getByRole("button", { name: /Cursor/ });
       expect(tile).toHaveAttribute("aria-pressed", "true");
       expect(tile).toHaveClass("border-2", "border-primary", "bg-selected");
+      expect(tile).toHaveTextContent("MCP only");
     });
     expect(calls.slice(2)).toEqual([{ id: "cursor", part: "recall", options: { dryRun: false } }]);
     expect(screen.getByText("2 connected")).toBeInTheDocument();
+
+    // Undetected harnesses are collapsed behind a quiet toggle when detected harnesses exist.
+    expect(screen.queryByRole("button", { name: /Pi/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Show 1 other harness" }));
+    expect(screen.getByRole("button", { name: /Pi/ })).toBeInTheDocument();
   });
 
   it("reports a failed connectHarness call honestly without turning the tile green", async () => {
@@ -151,11 +157,11 @@ describe("Welcome first-time flow", () => {
       modelJobs: async () => structuredClone(jobs),
     });
 
-    await user.click(await screen.findByRole("button", { name: "No agents, just a hub" }));
+    await user.click(await screen.findByRole("button", { name: "Next" }));
     expect(await screen.findByRole("heading", { name: "Choose your worker models" })).toBeInTheDocument();
     expect(screen.getByText(/Signed in as phil@example\.com/)).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: /Run on local endpoints/ })).toBeChecked();
 
-    await user.click(screen.getByRole("radio", { name: /Run on local endpoints/ }));
     const chatInput = screen.getByLabelText(/Local endpoint hosting rivet-1/);
     const embedInput = screen.getByLabelText(/Local endpoint hosting rh-embed/);
     expect(chatInput).toHaveValue("http://127.0.0.1:9000/v1");
@@ -169,17 +175,41 @@ describe("Welcome first-time flow", () => {
     await user.click(screen.getByRole("button", { name: "Next" }));
     expect(await screen.findByRole("heading", { name: "Backfill past data" })).toBeInTheDocument();
     expect(screen.getByText("Claude Code")).toBeInTheDocument();
-    expect(screen.getAllByText("rh backfill").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("rh capture backfill").length).toBeGreaterThan(0);
     expect(screen.getByRole("link", { name: "Receive bundle" })).toHaveAttribute("href", "/receive");
 
-    const fileInput = screen.getByLabelText("Choose export file");
-    await user.upload(fileInput, new File(["{}"], "sessions.jsonl", { type: "application/jsonl" }));
-    expect(screen.getByRole("status")).toHaveTextContent(/Selected sessions\.jsonl/);
+    const fileInput = screen.getByLabelText("Choose bundle file");
+    await user.upload(fileInput, new File(["bundle"], "team.rhbundle", { type: "application/octet-stream" }));
+    expect(screen.getByRole("status")).toHaveTextContent(/Selected team\.rhbundle/);
 
     expect(localStorage.getItem("rivethub.welcomed")).toBeNull();
     await user.click(screen.getByRole("link", { name: "Open Home" }));
     expect(localStorage.getItem("rivethub.welcomed")).toBe("1");
     await waitFor(() => expect(history.location.pathname).toBe("/"));
+  });
+
+  it("skips harness backfill when choosing No agents, just a hub", async () => {
+    const harnesses = [
+      makeHarness({
+        id: "claude-code",
+        name: "Claude Code",
+        capture: { method: "hook", state: "receiving", detail: "hook" },
+        recall: { state: "connected", detail: "Yes" },
+      }),
+    ];
+    const { user } = renderWelcome({
+      harnesses: async () => structuredClone(harnesses),
+      modelJobs: async () => [],
+    });
+
+    await user.click(await screen.findByRole("button", { name: "No agents, just a hub" }));
+    expect(await screen.findByRole("radio", { name: /No models \(keyword search only\)/ })).toBeChecked();
+    expect(screen.queryByLabelText(/Local endpoint hosting rivet-1/)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    expect(await screen.findByRole("heading", { name: "Backfill past data" })).toBeInTheDocument();
+    expect(screen.queryByText("From harnesses")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Receive bundle" })).toHaveAttribute("href", "/receive");
   });
 
   it("supports RivetHub Cloud device sign-in on Step 2 and advances on approval", async () => {
@@ -208,6 +238,7 @@ describe("Welcome first-time flow", () => {
 
     const { user } = renderWelcome({
       account: async () => ({ ...currentAccount }),
+      modelJobs: async () => [],
       updateAccount,
       signIn,
       pollSignIn,
@@ -215,11 +246,12 @@ describe("Welcome first-time flow", () => {
 
     await user.click(await screen.findByRole("button", { name: "Next" }));
     expect(await screen.findByRole("heading", { name: "Choose your worker models" })).toBeInTheDocument();
-    expect(await screen.findByRole("radio", { name: /Connect RivetHub Cloud/ })).toBeChecked();
+    expect(await screen.findByRole("radio", { name: /No models \(keyword search only\)/ })).toBeChecked();
 
+    await user.click(screen.getByRole("radio", { name: /Connect RivetHub Cloud/ }));
     await user.click(screen.getByRole("button", { name: "Next" }));
     expect(await screen.findByRole("heading", { name: "Backfill past data" })).toBeInTheDocument();
     expect(signIn).toHaveBeenCalledOnce();
-    expect(updateAccount).toHaveBeenCalledWith({ updateSource: "rivethub-cloud" });
+    expect(updateAccount).toHaveBeenCalledWith({ updateSource: "rivethub-cloud", crashReports: true, usageCounts: true });
   });
 });

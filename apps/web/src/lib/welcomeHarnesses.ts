@@ -63,7 +63,7 @@ export function tileStatusLabel(h: HarnessStatus, wiring: boolean): string {
   const state = tileState(h);
   switch (state) {
     case "connected":
-      return "Connected";
+      return installsCapture(h) || isCaptureActive(h) ? "Connected" : "MCP only";
     case "partial":
       return partsToConnect(h)[0] === "recall" ? "Connect MCP" : "Finish setup";
     case "ready":
@@ -73,6 +73,21 @@ export function tileStatusLabel(h: HarnessStatus, wiring: boolean): string {
     case "not-found":
       return "Not found";
   }
+}
+
+export function connectedSummary(h: HarnessStatus): string {
+  return installsCapture(h) || isCaptureActive(h)
+    ? `${h.name} is connected for capture and MCP.`
+    : `${h.name} is connected for MCP recall.`;
+}
+
+export function splitDetectedHarnesses(sorted: readonly HarnessStatus[]): {
+  primary: HarnessStatus[];
+  other: HarnessStatus[];
+} {
+  const primary = sorted.filter((h) => tileState(h) !== "not-found");
+  const other = sorted.filter((h) => tileState(h) === "not-found");
+  return primary.length > 0 ? { primary, other } : { primary: [...sorted], other: [] };
 }
 
 export function sortHarnesses(harnesses: readonly HarnessStatus[]): HarnessStatus[] {

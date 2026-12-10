@@ -644,12 +644,12 @@ describe("Share destinations and ready bundles", () => {
     expect(screen.queryByRole("button", { name: "Sign in with your RivetHub account" })).not.toBeInTheDocument();
   });
 
-  it("starts onboarding on local endpoints with no cloud sign-in when cloud is off", async () => {
+  it("starts onboarding without cloud sign-in when cloud is off", async () => {
     const signIn = vi.fn();
     const update = vi.fn(async () => {});
     const { user } = renderAt("/welcome", undefined, { account: signedOutCloudOff, signIn, updateAccount: update } as Partial<AppClient>);
     await user.click(await screen.findByRole("button", { name: "No agents, just a hub" }));
-    expect(await screen.findByRole("radio", { name: /Run on local endpoints/ })).toBeChecked();
+    expect(await screen.findByRole("radio", { name: /No models \(keyword search only\)/ })).toBeChecked();
     expect(screen.queryByRole("radio", { name: /Connect RivetHub Cloud/ })).not.toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole("button", { name: "Next" })).toBeEnabled());
     await user.click(screen.getByRole("button", { name: "Next" }));

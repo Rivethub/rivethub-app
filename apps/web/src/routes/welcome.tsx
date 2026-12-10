@@ -14,6 +14,7 @@ import { useDeviceSignIn } from "../lib/signin";
 import {
   backfillCandidates,
   connectedHarnessCount,
+  connectedSummary,
   DEFAULT_CHAT_ENDPOINT,
   DEFAULT_EMBED_ENDPOINT,
   detectedLocalEndpoints,
@@ -21,6 +22,7 @@ import {
   localModelConfigSnippet,
   partsToConnect,
   sortHarnesses,
+  splitDetectedHarnesses,
   tileState,
   tileStatusLabel,
 } from "../lib/welcomeHarnesses";
@@ -106,6 +108,7 @@ function formatBytes(bytes: number): string {
 
 export function WelcomePage() {
   const [step, setStep] = useState(0);
+  const [hubOnly, setHubOnly] = useState(false);
 
   return (
     <div className="flex min-h-dvh justify-center overflow-y-auto bg-background px-5 py-10 text-foreground sm:px-8 sm:py-14">
@@ -136,29 +139,43 @@ export function WelcomePage() {
           </nav>
         </header>
 
-        {step === 0 && <HarnessesStep onNext={() => setStep(1)} />}
+        {step === 0 && (
+          <HarnessesStep
+            onNext={() => {
+              setHubOnly(false);
+              setStep(1);
+            }}
+            onHubOnly={() => {
+              setHubOnly(true);
+              setStep(1);
+            }}
+          />
+        )}
         {step === 1 && <WorkerModelsStep onBack={() => setStep(0)} onNext={() => setStep(2)} />}
-        {step === 2 && <BackfillStep onBack={() => setStep(1)} />}
+        {step === 2 && <BackfillStep hubOnly={hubOnly} onBack={() => setStep(1)} />}
       </div>
     </div>
   );
 }
 
-function HarnessesStep({ onNext }: { onNext: () => void }) {
+function HarnessesStep({ onNext, onHubOnly }: { onNext: () => void; onHubOnly: () => void }) {
   const client = useClient();
   const qc = useQueryClient();
   const harnesses = useHarnesses();
   const [wiringIds, setWiringIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [showOther, setShowOther] = useState(false);
   const [notice, setNotice] = useState<{ kind: "info" | "error"; text: string } | null>(null);
 
   const list = harnesses.data ? sortHarnesses(harnesses.data) : [];
+  const { primary, other } = splitDetectedHarnesses(list);
+  const visible = showOther ? list : primary;
   const connectedCount = harnesses.data ? connectedHarnessCount(harnesses.data) : 0;
 
   async function handleTileClick(h: HarnessStatus) {
     if (wiringIds.has(h.id)) return;
     const state = tileState(h);
     if (state === "connected") {
-      setNotice({ kind: "info", text: `${h.name} is connected for capture and MCP.` });
+      setNotice({ kind: "info", text: connectedSummary(h) });
       return;
     }
 
@@ -188,7 +205,7 @@ function HarnessesStep({ onNext }: { onNext: () => void }) {
       const refreshed = await harnesses.refetch();
       const updated = refreshed.data?.find((item) => item.id === h.id);
       if (updated && tileState(updated) === "connected") {
-        setNotice({ kind: "info", text: `${h.name} is connected for capture and MCP.` });
+        setNotice({ kind: "info", text: connectedSummary(updated) });
       } else {
         setNotice({ kind: "info", text: `Updated ${h.name}. Check Settings if another step is still needed.` });
       }
@@ -236,41 +253,50 @@ function HarnessesStep({ onNext }: { onNext: () => void }) {
         </p>
       )}
       {!harnesses.isPending && !harnesses.isError && list.length > 0 && (
-        <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-6">
-          {list.map((h) => {
-            const state = tileState(h);
-            const isWiring = wiringIds.has(h.id);
-            const label = tileStatusLabel(h, isWiring);
-            const isConnected = !isWiring && state === "connected";
-            return (
-              <button
-                key={h.id}
-                type="button"
-                data-harness={h.id}
-                data-state={isWiring ? "connecting" : state}
-                aria-pressed={isConnected}
-                aria-busy={isWiring || undefined}
-                onClick={() => void handleTileClick(h)}
-                className={cx(
-                  "flex flex-col items-center justify-center gap-1.5 rounded-[10px] px-2 py-3.5 text-center transition-[border-color,background-color] duration-150",
-                  isWiring && "border-[1.5px] border-dashed border-muted-foreground bg-card text-foreground",
-                  isConnected && "border-2 border-primary bg-selected text-foreground",
-                  !isWiring && state === "partial" && "border-[1.5px] border-input bg-card text-foreground hover:border-muted-foreground hover:bg-raised",
-                  !isWiring && (state === "ready" || state === "manual") && "border-[1.5px] border-border bg-card text-foreground hover:border-input hover:bg-raised",
-                  !isWiring && state === "not-found" && "border-[1.5px] border-border bg-card text-foreground opacity-55 hover:border-input hover:bg-raised hover:opacity-90",
-                )}
-              >
-                <span className={cx("grid size-6 place-items-center", isConnected ? "text-primary" : "text-muted-foreground")}>
-                  <HarnessIcon id={h.id} />
-                </span>
-                <span className="text-[12px] leading-[1.2] font-semibold">{h.name}</span>
-                <span className={cx("text-[10.5px]", isConnected ? "font-semibold text-primary" : "text-muted-foreground")}>
-                  {label}
-                </span>
+        <>
+          <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-6">
+            {visible.map((h) => {
+              const state = tileState(h);
+              const isWiring = wiringIds.has(h.id);
+              const label = tileStatusLabel(h, isWiring);
+              const isConnected = !isWiring && state === "connected";
+              return (
+                <button
+                  key={h.id}
+                  type="button"
+                  data-harness={h.id}
+                  data-state={isWiring ? "connecting" : state}
+                  aria-pressed={isConnected}
+                  aria-busy={isWiring || undefined}
+                  onClick={() => void handleTileClick(h)}
+                  className={cx(
+                    "flex flex-col items-center justify-center gap-1.5 rounded-[10px] px-2 py-3.5 text-center transition-[border-color,background-color] duration-150",
+                    isWiring && "border-[1.5px] border-dashed border-muted-foreground bg-card text-foreground",
+                    isConnected && "border-2 border-primary bg-selected text-foreground",
+                    !isWiring && state === "partial" && "border-[1.5px] border-input bg-card text-foreground hover:border-muted-foreground hover:bg-raised",
+                    !isWiring && (state === "ready" || state === "manual") && "border-[1.5px] border-border bg-card text-foreground hover:border-input hover:bg-raised",
+                    !isWiring && state === "not-found" && "border-[1.5px] border-border bg-card text-foreground opacity-75 hover:border-input hover:bg-raised hover:opacity-100",
+                  )}
+                >
+                  <span className={cx("grid size-6 place-items-center", isConnected ? "text-primary" : "text-muted-foreground")}>
+                    <HarnessIcon id={h.id} />
+                  </span>
+                  <span className="text-[12px] leading-[1.2] font-semibold">{h.name}</span>
+                  <span className={cx("text-[11px]", isConnected ? "font-semibold text-primary" : "text-muted-foreground")}>
+                    {label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          {other.length > 0 && (
+            <div className="mt-2.5">
+              <button type="button" className={linkBtnCls} onClick={() => setShowOther((v) => !v)}>
+                {showOther ? "Hide undetected harnesses" : `Show ${other.length} other ${other.length === 1 ? "harness" : "harnesses"}`}
               </button>
-            );
-          })}
-        </div>
+            </div>
+          )}
+        </>
       )}
 
       {notice && (
@@ -298,7 +324,7 @@ function HarnessesStep({ onNext }: { onNext: () => void }) {
           </a>
         </div>
         <div className="flex items-center gap-3.5">
-          <button type="button" className={linkBtnCls} onClick={onNext}>
+          <button type="button" className={linkBtnCls} onClick={onHubOnly}>
             No agents, just a hub
           </button>
           <Button variant="primary" size="md" className="px-4 py-2 font-semibold" onClick={onNext}>
@@ -317,17 +343,32 @@ function WorkerModelsStep({ onBack, onNext }: { onBack: () => void; onNext: () =
   const signedInAs = account.data?.email;
   const cloudOff = !account.isSuccess || account.data.cloudDisabled === true;
 
-  const [pickedMode, setPickedMode] = useState<"cloud" | "local">("cloud");
-  const mode: "cloud" | "local" = cloudOff ? "local" : pickedMode;
-
   const detected = detectedLocalEndpoints(modelJobs.data);
+  const [pickedMode, setPickedMode] = useState<"none" | "local" | "cloud" | null>(null);
+  const defaultMode: "none" | "local" | "cloud" = detected.chat || detected.embed ? "local" : "none";
+  const mode: "none" | "local" | "cloud" = pickedMode === "cloud" && cloudOff ? defaultMode : (pickedMode ?? defaultMode);
+
+  const [reportsChoice, setReportsChoice] = useState<boolean | null>(null);
+  const reports = reportsChoice ?? account.data?.crashReports ?? true;
+
   const [chatInput, setChatInput] = useState<string | null>(null);
   const [embedInput, setEmbedInput] = useState<string | null>(null);
   const chatEndpoint = chatInput ?? detected.chat;
   const embedEndpoint = embedInput ?? detected.embed;
 
+  function savePreferences(updateSource?: "rivethub-cloud" | "github") {
+    if (!account.isSuccess) return;
+    if (reportsChoice !== null || updateSource !== undefined) {
+      updateAccount.mutate({
+        ...(updateSource ? { updateSource } : {}),
+        crashReports: reports,
+        usageCounts: reports,
+      });
+    }
+  }
+
   const signIn = useDeviceSignIn(() => {
-    updateAccount.mutate({ updateSource: "rivethub-cloud" });
+    savePreferences("rivethub-cloud");
     onNext();
   });
   const waiting = signIn.state.phase === "waiting" || signIn.state.phase === "starting";
@@ -343,6 +384,7 @@ function WorkerModelsStep({ onBack, onNext }: { onBack: () => void; onNext: () =
       void signIn.start();
       return;
     }
+    savePreferences(mode === "cloud" ? "rivethub-cloud" : undefined);
     onNext();
   }
 
@@ -358,6 +400,95 @@ function WorkerModelsStep({ onBack, onNext }: { onBack: () => void; onNext: () =
       </div>
 
       <div className="flex flex-col border-t border-border">
+        <div className="border-b border-border py-3.5">
+          <label className="flex cursor-pointer items-center gap-2.5">
+            <input
+              type="radio"
+              name="worker-models"
+              value="none"
+              checked={mode === "none"}
+              onChange={() => {
+                signIn.cancel();
+                setPickedMode("none");
+              }}
+              className="accent-primary"
+            />
+            <span className="font-semibold">No models (keyword search only)</span>
+            <span className="ml-auto text-[12px] text-muted-foreground">Works immediately</span>
+          </label>
+          <p className="m-0 mt-1.5 pl-6 text-[13px] text-muted-foreground">
+            Keep everything local with full session capture and keyword search. You can add models anytime later.
+          </p>
+        </div>
+
+        <div className="border-b border-border py-3.5">
+          <label className="flex cursor-pointer items-center gap-2.5">
+            <input
+              type="radio"
+              name="worker-models"
+              value="local"
+              checked={mode === "local"}
+              onChange={() => {
+                signIn.cancel();
+                setPickedMode("local");
+              }}
+              className="accent-primary"
+            />
+            <span className="font-semibold">Run on local endpoints</span>
+            <span className="ml-auto text-[12px] text-muted-foreground">On your own hardware</span>
+          </label>
+          {mode === "local" && (
+            <div className="mt-3 flex flex-col gap-3 pl-6">
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="welcome-chat-endpoint" className="mb-1 block text-[12px] text-muted-foreground">
+                    Local endpoint hosting <code className="font-mono text-foreground">rivet-1</code>
+                  </label>
+                  <input
+                    id="welcome-chat-endpoint"
+                    type="url"
+                    value={chatEndpoint}
+                    placeholder={DEFAULT_CHAT_ENDPOINT}
+                    onChange={(e) => setChatInput(e.target.value)}
+                    className="w-full rounded-[7px] border border-input bg-card px-2.5 py-2 font-mono text-[12px] text-foreground outline-none focus:border-primary"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="welcome-embed-endpoint" className="mb-1 block text-[12px] text-muted-foreground">
+                    Local endpoint hosting <code className="font-mono text-foreground">rh-embed</code>
+                  </label>
+                  <input
+                    id="welcome-embed-endpoint"
+                    type="url"
+                    value={embedEndpoint}
+                    placeholder={DEFAULT_EMBED_ENDPOINT}
+                    onChange={(e) => setEmbedInput(e.target.value)}
+                    className="w-full rounded-[7px] border border-input bg-card px-2.5 py-2 font-mono text-[12px] text-foreground outline-none focus:border-primary"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-2 text-[12.5px] text-muted-foreground">
+                {configuredRoles.length > 0 && (
+                  <p className="m-0">
+                    Currently configured on this hub:{" "}
+                    {configuredRoles.map((r) => `${r.name} (${r.modelLine})`).join(", ")}.
+                  </p>
+                )}
+                <p className="m-0">
+                  <code className="font-mono text-foreground">rh</code> reads local model endpoints from{" "}
+                  <code className="font-mono text-foreground">~/.rivethub/config.yaml</code> and cannot save them from this screen yet. Add this block and restart{" "}
+                  <code className="font-mono text-foreground">rh</code>:
+                </p>
+                <div className="flex items-start justify-between gap-2 rounded-lg border border-border bg-code px-3 py-2.5">
+                  <pre className="m-0 overflow-x-auto font-mono text-[12px] leading-[1.5] text-foreground">{configSnippet}</pre>
+                  <CopyButton text={configSnippet} />
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
         {!cloudOff && (
           <div className="border-b border-border py-3.5">
             <label className="flex cursor-pointer items-center gap-2.5">
@@ -371,14 +502,14 @@ function WorkerModelsStep({ onBack, onNext }: { onBack: () => void; onNext: () =
                 className="accent-primary"
               />
               <span className="font-semibold">Connect RivetHub Cloud</span>
-              <span className="ml-auto inline-flex items-center gap-1.5 text-[12px] font-medium whitespace-nowrap text-primary">
-                <Dot color="var(--primary)" size={7} />
-                {signedInAs ? "Signed in" : "Managed rivet-1 + rh-embed"}
+              <span className="ml-auto inline-flex items-center gap-1.5 text-[12px] font-medium whitespace-nowrap text-muted-foreground">
+                <Dot color={signedInAs ? "var(--primary)" : "var(--muted-foreground)"} size={7} />
+                {signedInAs ? "Signed in" : "Account & hosted preview"}
               </span>
             </label>
             <div className="mt-1.5 flex flex-col gap-2.5 pl-6">
               <p className="m-0 text-[13px] text-muted-foreground">
-                Sign in once in your browser to use managed worker models.
+                Approve this node in your browser for signed cloud updates and hosted worker access when enabled. Your session text only leaves your machine when you point a worker at a remote endpoint.
               </p>
               {signedInAs && <p className="m-0 text-[13px] text-foreground">Signed in as {signedInAs}.</p>}
               {!signedInAs && mode === "cloud" && (
@@ -403,101 +534,27 @@ function WorkerModelsStep({ onBack, onNext }: { onBack: () => void; onNext: () =
             </div>
           </div>
         )}
-
-        <div className="border-b border-border py-3.5">
-          <label className="flex cursor-pointer items-center gap-2.5">
-            <input
-              type="radio"
-              name="worker-models"
-              value="local"
-              checked={mode === "local"}
-              onChange={() => {
-                signIn.cancel();
-                setPickedMode("local");
-              }}
-              className="accent-primary"
-            />
-            <span className="font-semibold">Run on local endpoints</span>
-            <span className="ml-auto text-[12px] text-muted-foreground">On your own hardware</span>
-          </label>
-          <div className="mt-3 flex flex-col gap-3 pl-6">
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              <div>
-                <label htmlFor="welcome-chat-endpoint" className="mb-1 block text-[12px] text-muted-foreground">
-                  Local endpoint hosting <code className="font-mono text-foreground">rivet-1</code>
-                </label>
-                <input
-                  id="welcome-chat-endpoint"
-                  type="url"
-                  value={chatEndpoint}
-                  placeholder={DEFAULT_CHAT_ENDPOINT}
-                  onFocus={() => {
-                    signIn.cancel();
-                    setPickedMode("local");
-                  }}
-                  onChange={(e) => {
-                    signIn.cancel();
-                    setPickedMode("local");
-                    setChatInput(e.target.value);
-                  }}
-                  className="w-full rounded-[7px] border border-input bg-card px-2.5 py-2 font-mono text-[12px] text-foreground outline-none focus:border-primary"
-                />
-              </div>
-              <div>
-                <label htmlFor="welcome-embed-endpoint" className="mb-1 block text-[12px] text-muted-foreground">
-                  Local endpoint hosting <code className="font-mono text-foreground">rh-embed</code>
-                </label>
-                <input
-                  id="welcome-embed-endpoint"
-                  type="url"
-                  value={embedEndpoint}
-                  placeholder={DEFAULT_EMBED_ENDPOINT}
-                  onFocus={() => {
-                    signIn.cancel();
-                    setPickedMode("local");
-                  }}
-                  onChange={(e) => {
-                    signIn.cancel();
-                    setPickedMode("local");
-                    setEmbedInput(e.target.value);
-                  }}
-                  className="w-full rounded-[7px] border border-input bg-card px-2.5 py-2 font-mono text-[12px] text-foreground outline-none focus:border-primary"
-                />
-              </div>
-            </div>
-
-            {mode === "local" && (
-              <div className="flex flex-col gap-2 text-[12.5px] text-muted-foreground">
-                {configuredRoles.length > 0 && (
-                  <p className="m-0">
-                    Currently configured on this hub:{" "}
-                    {configuredRoles.map((r) => `${r.name} (${r.modelLine})`).join(", ")}.
-                  </p>
-                )}
-                <p className="m-0">
-                  <code className="font-mono text-foreground">rh</code> reads local model endpoints from{" "}
-                  <code className="font-mono text-foreground">~/.rivethub/config.yaml</code> and cannot save them from this screen yet. Add this block and restart{" "}
-                  <code className="font-mono text-foreground">rh</code>:
-                </p>
-                <div className="flex items-start justify-between gap-2 rounded-lg border border-border bg-code px-3 py-2.5">
-                  <pre className="m-0 overflow-x-auto font-mono text-[12px] leading-[1.5] text-foreground">{configSnippet}</pre>
-                  <CopyButton text={configSnippet} />
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
       </div>
 
       {signIn.state.phase === "failed" && <ErrorNote error={signIn.state.error} />}
 
-      <p className="m-0 mt-3 text-[12.5px] text-muted-foreground">
-        Updates and crash reporting can be adjusted anytime in{" "}
-        <Link to="/settings/$section" params={{ section: "account" }} onClick={markWelcomed}>
-          Settings
-        </Link>
-        .
-      </p>
+      {account.isSuccess && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-[12.5px] text-muted-foreground">
+          <label className="flex cursor-pointer items-center gap-2">
+            <input
+              type="checkbox"
+              role="switch"
+              checked={reports}
+              onChange={(e) => setReportsChoice(e.target.checked)}
+              className="accent-primary"
+            />
+            <span>Send crash reports and anonymous usage counts (no session text)</span>
+          </label>
+          <Link to="/settings/$section" params={{ section: "account" }} onClick={markWelcomed}>
+            More in Settings
+          </Link>
+        </div>
+      )}
 
       <footer className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
         <button
@@ -516,6 +573,7 @@ function WorkerModelsStep({ onBack, onNext }: { onBack: () => void; onNext: () =
             className={linkBtnCls}
             onClick={() => {
               signIn.cancel();
+              savePreferences();
               onNext();
             }}
           >
@@ -530,7 +588,7 @@ function WorkerModelsStep({ onBack, onNext }: { onBack: () => void; onNext: () =
   );
 }
 
-function BackfillStep({ onBack }: { onBack: () => void }) {
+function BackfillStep({ hubOnly, onBack }: { hubOnly: boolean; onBack: () => void }) {
   const harnesses = useHarnesses();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [selectedFile, setSelectedFile] = useState<{ name: string; size: number } | null>(null);
@@ -544,56 +602,63 @@ function BackfillStep({ onBack }: { onBack: () => void }) {
           Backfill past data
         </h1>
         <p className="m-0 mt-1 text-[13.5px] text-muted-foreground">
-          Import existing sessions from installed harnesses or from an export file.
+          {hubOnly
+            ? "Receive a RivetHub share bundle now, or open Home and import anytime later."
+            : "Import existing sessions from installed harnesses or receive a RivetHub share bundle."}
         </p>
       </div>
 
-      <div className="mb-2 font-mono text-[11px] tracking-[0.06em] text-muted-foreground uppercase">
-        From harnesses
-      </div>
-      <div className="mb-5 border-t border-border">
-        {candidates.length > 0 ? (
-          candidates.map((h) => {
-            const state = tileState(h);
-            const command = "rh backfill";
-            return (
-              <div key={h.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-border py-2.5">
-                <div className="flex min-w-0 flex-wrap items-baseline gap-2">
-                  <span className="font-semibold text-foreground">{h.name}</span>
-                  <span className="text-[12.5px] text-muted-foreground">
-                    {state === "connected" ? "Connected" : "Detected"}
-                    {h.path ? ` · ${h.path}` : ""}
-                  </span>
-                </div>
+      {!hubOnly && (
+        <>
+          <div className="mb-2 font-mono text-[11px] tracking-[0.06em] text-muted-foreground uppercase">
+            From harnesses
+          </div>
+          <div className="mb-5 border-t border-border">
+            {candidates.length > 0 ? (
+              candidates.map((h) => {
+                const state = tileState(h);
+                const command = "rh capture backfill";
+                return (
+                  <div key={h.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-border py-2.5">
+                    <div className="flex min-w-0 flex-wrap items-baseline gap-2">
+                      <span className="font-semibold text-foreground">{h.name}</span>
+                      <span className="text-[12.5px] text-muted-foreground">
+                        {state === "connected" ? "Connected" : "Detected"}
+                        {h.path ? ` · ${h.path}` : ""}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <code className="rounded bg-code px-2 py-0.5 font-mono text-[12px] text-foreground">{command}</code>
+                      <CopyButton text={command} label="Copy" />
+                    </div>
+                  </div>
+                );
+              })
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border py-3 text-[13px] text-muted-foreground">
+                <span>No harnesses detected yet. Run this command in a terminal once a harness is installed:</span>
                 <div className="flex items-center gap-2">
-                  <code className="rounded bg-code px-2 py-0.5 font-mono text-[12px] text-foreground">{command}</code>
-                  <CopyButton text={command} label="Copy" />
+                  <code className="rounded bg-code px-2 py-0.5 font-mono text-[12px] text-foreground">rh capture backfill</code>
+                  <CopyButton text="rh capture backfill" label="Copy" />
                 </div>
               </div>
-            );
-          })
-        ) : (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border py-3 text-[13px] text-muted-foreground">
-            <span>No harnesses detected yet. Run this command in a terminal once a harness is installed:</span>
-            <div className="flex items-center gap-2">
-              <code className="rounded bg-code px-2 py-0.5 font-mono text-[12px] text-foreground">rh backfill</code>
-              <CopyButton text="rh backfill" label="Copy" />
-            </div>
+            )}
+            <p className="m-0 mt-2 text-[12px] text-muted-foreground">
+              Backfill runs from the <code className="font-mono text-foreground">rh</code> CLI today. Add{" "}
+              <code className="font-mono text-foreground">--dry-run</code> first to count sessions without importing.
+            </p>
           </div>
-        )}
-        <p className="m-0 mt-2 text-[12px] text-muted-foreground">
-          Backfill runs from the <code className="font-mono text-foreground">rh</code> CLI today. Run <code className="font-mono text-foreground">rh backfill</code> in a terminal to import existing history.
-        </p>
-      </div>
+        </>
+      )}
 
       <div className="mb-2 font-mono text-[11px] tracking-[0.06em] text-muted-foreground uppercase">
         From export
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed border-input bg-card px-3.5 py-3">
         <div>
-          <div className="text-[13px] font-semibold text-foreground">Import a file</div>
+          <div className="text-[13px] font-semibold text-foreground">Import a RivetHub bundle</div>
           <div className="text-[12px] text-muted-foreground">
-            Receive a RivetHub share bundle or inspect an exported file for CLI import
+            Receive a sanitized RivetHub share bundle in the app or inspect a bundle file for CLI import
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -607,8 +672,8 @@ function BackfillStep({ onBack }: { onBack: () => void }) {
           <input
             ref={fileInputRef}
             type="file"
-            aria-label="Choose export file"
-            accept=".jsonl,.json,.tar,.gz,.tgz,.zip,.rhbundle"
+            aria-label="Choose bundle file"
+            accept=".rhbundle,.tar,.gz,.tgz,.zip"
             className="sr-only"
             onChange={(e) => {
               const file = e.target.files?.[0];
