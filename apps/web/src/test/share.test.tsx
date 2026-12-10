@@ -644,16 +644,16 @@ describe("Share destinations and ready bundles", () => {
     expect(screen.queryByRole("button", { name: "Sign in with your RivetHub account" })).not.toBeInTheDocument();
   });
 
-  it("starts onboarding on GitHub updates with no cloud sign-in when cloud is off", async () => {
+  it("starts onboarding on local endpoints with no cloud sign-in when cloud is off", async () => {
     const signIn = vi.fn();
     const update = vi.fn(async () => {});
     const { user } = renderAt("/welcome", undefined, { account: signedOutCloudOff, signIn, updateAccount: update } as Partial<AppClient>);
-    expect(await screen.findByRole("radio", { name: /From GitHub, no account/ })).toBeChecked();
-    expect(screen.queryByRole("radio", { name: /From the RivetHub server/ })).not.toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled());
-    expect(screen.queryByRole("radio", { name: /From the RivetHub server/ })).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Continue" }));
-    await waitFor(() => expect(update).toHaveBeenCalledWith(expect.objectContaining({ updateSource: "github" })));
+    await user.click(await screen.findByRole("button", { name: "No agents, just a hub" }));
+    expect(await screen.findByRole("radio", { name: /Run on local endpoints/ })).toBeChecked();
+    expect(screen.queryByRole("radio", { name: /Connect RivetHub Cloud/ })).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Next" })).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    expect(await screen.findByRole("heading", { name: "Backfill past data" })).toBeInTheDocument();
     expect(signIn).not.toHaveBeenCalled();
   });
 

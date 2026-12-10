@@ -1,15 +1,32 @@
-import { DeviceApproval } from "../components/device-login";
-import type { Account } from "@rivethub/contracts";
+import { keys } from "@rivethub/client-runtime/query-keys";
+import type { HarnessId, HarnessStatus } from "@rivethub/contracts";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link, Navigate, useRouterState } from "@tanstack/react-router";
-import { useState } from "react";
-import { useAccount, useCapabilities, useHarnesses, useUpdateAccount } from "../client/queries";
+import { useEffect, useRef, useState } from "react";
+import { useClient } from "../client/context";
+import { useAccount, useCapabilities, useHarnesses, useModelJobs, useUpdateAccount } from "../client/queries";
+import { DeviceApproval } from "../components/device-login";
 import { Logo } from "../components/shell";
-import { Button, cx, ErrorNote, SampleBadge } from "../components/ui";
+import { Button, cx, Dot, ErrorNote, Loading, SampleBadge } from "../components/ui";
+import { describeMemoryRole } from "../lib/memoryRole";
 import { isMemoryItemPath } from "../lib/return-to";
 import { useDeviceSignIn } from "../lib/signin";
-import { Connections } from "./settings";
+import {
+  backfillCandidates,
+  connectedHarnessCount,
+  DEFAULT_CHAT_ENDPOINT,
+  DEFAULT_EMBED_ENDPOINT,
+  detectedLocalEndpoints,
+  harnessIconPrimitives,
+  localModelConfigSnippet,
+  partsToConnect,
+  sortHarnesses,
+  tileState,
+  tileStatusLabel,
+} from "../lib/welcomeHarnesses";
 
 const DONE_KEY = "rivethub.welcomed";
+const CAPTURE_PLUGIN_GUIDE = "https://rivethub.dev/capture.html";
 
 function welcomed(): boolean {
   try {
@@ -30,147 +47,605 @@ function markWelcomed() {
 /**
  * Sends a live hub's first visit in this browser to the welcome screen, unless the hub is already in use:
  * a hub that has captured sessions was set up before, from another browser or from the command line, and its
- * update and privacy choices are not asked again.
+ * setup is not asked again.
  */
 export function FirstRunGate() {
   const caps = useCapabilities().data;
   const harnesses = useHarnesses().data;
   const path = useRouterState({ select: (s) => s.location.pathname });
   if (caps?.account !== "live" || path === "/welcome" || welcomed() || !harnesses) return null;
-  // A host opened a specific memory item. Setup can wait until the person visits Today.
   if (isMemoryItemPath(path)) return null;
   if (harnesses.some((h) => h.capture.state === "receiving" || h.capture.state === "stale")) return null;
   return <Navigate to="/welcome" replace />;
 }
 
-const STEPS = ["Updates and privacy", "Connect harnesses", "First memory"] as const;
+const STEPS = ["1. Harnesses", "2. Worker models", "3. Backfill"] as const;
+
+const linkBtnCls =
+  "border-0 bg-transparent px-0.5 py-1.5 text-[13px] font-medium text-muted-foreground underline decoration-input underline-offset-[3px] hover:text-primary hover:decoration-primary";
+
+function HarnessIcon({ id }: { id: HarnessId }) {
+  const primitives = harnessIconPrimitives(id);
+  return (
+    <svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {primitives.map((el, idx) => {
+        if (el.tag === "path") return <path key={idx} d={el.d} />;
+        if (el.tag === "circle") return <circle key={idx} cx={el.cx} cy={el.cy} r={el.r} />;
+        return <rect key={idx} x={el.x} y={el.y} width={el.width} height={el.height} rx={el.rx} />;
+      })}
+    </svg>
+  );
+}
+
+function CopyButton({ text, label = "Copy" }: { text: string; label?: string }) {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current); }, []);
+  async function copy() {
+    try {
+      await navigator.clipboard?.writeText(text);
+      setCopied(true);
+      if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setCopied(false);
+    }
+  }
+  return (
+    <Button size="xs" onClick={() => void copy()}>
+      {copied ? "Copied" : label}
+    </Button>
+  );
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 export function WelcomePage() {
   const [step, setStep] = useState(0);
+
   return (
-    <div className="flex min-h-dvh justify-center overflow-y-auto bg-background px-6 py-16 text-foreground">
-      <div className="flex w-full max-w-[880px] flex-col gap-7">
-        <div className="flex flex-col items-center gap-2.5 text-center">
-          <Logo size={40} />
-          <h1 className="m-0 font-serif text-[34px] font-semibold">Welcome to RivetHub</h1>
-          <span className="max-w-[560px] leading-[1.5] text-muted-foreground">
-            Memory for every agent you use. Two quick choices, then we'll find your harnesses. You can change both later in Settings.
-          </span>
-          <ol aria-label="Steps" className="mt-1.5 flex list-none flex-wrap justify-center gap-2 p-0 text-[12px]">
-            {STEPS.map((s, i) => (
-              <li key={s} aria-current={i === step ? "step" : undefined} className={cx("rounded-full px-2.5 py-[3px]", i === step ? "bg-selected text-foreground" : "border border-border text-muted-foreground")}>
-                {i + 1} · {s}
-              </li>
-            ))}
-          </ol>
-          <SampleBadge capability="account" />
-        </div>
-        {step === 0 && <Choices onNext={() => setStep(1)} />}
-        {step === 1 && (
-          <>
-            <div className="flex flex-col gap-[22px]"><Connections phone={false} /></div>
-            <div className="flex justify-center"><Button variant="primary" className="rounded-[10px] px-[22px] py-2.5 text-[14px] font-semibold" onClick={() => setStep(2)}>Continue</Button></div>
-          </>
-        )}
-        {step === 2 && (
-          <div className="flex flex-col items-center gap-3 text-center">
-            <p className="m-0 max-w-[520px] font-serif text-[18px] leading-[1.6]">You're set. Use any connected harness as usual. When a session ends, RivetHub summarizes it, files it, and shows what it learned on Today. Today also shows one next step at a time, for when you want more out of it.</p>
-            <Link to="/" onClick={markWelcomed} className="rounded-[10px] bg-primary px-[22px] py-2.5 font-semibold text-primary-foreground hover:no-underline">Open Today</Link>
+    <div className="flex min-h-dvh justify-center overflow-y-auto bg-background px-5 py-10 text-foreground sm:px-8 sm:py-14">
+      <div className="flex w-full max-w-[820px] flex-col">
+        <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <Logo size={26} />
+            <SampleBadge capability="account" />
           </div>
-        )}
+          <nav aria-label="Setup steps">
+            <ol className="m-0 flex list-none flex-wrap items-center gap-4 p-0 text-[12.5px]">
+              {STEPS.map((label, i) => (
+                <li key={label}>
+                  <button
+                    type="button"
+                    aria-current={i === step ? "step" : undefined}
+                    onClick={() => setStep(i)}
+                    className={cx(
+                      "border-0 bg-transparent p-0 font-medium transition-colors",
+                      i === step ? "font-semibold text-foreground" : i < step ? "text-primary hover:text-foreground" : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {label}
+                  </button>
+                </li>
+              ))}
+            </ol>
+          </nav>
+        </header>
+
+        {step === 0 && <HarnessesStep onNext={() => setStep(1)} />}
+        {step === 1 && <WorkerModelsStep onBack={() => setStep(0)} onNext={() => setStep(2)} />}
+        {step === 2 && <BackfillStep onBack={() => setStep(1)} />}
       </div>
     </div>
   );
 }
 
-function Choices({ onNext }: { onNext: () => void }) {
-  const update = useUpdateAccount();
-  const account = useAccount();
-  const signedInAs = account.data?.email;
-  // Until the account says cloud is on there is no account to sign in to, so updates come from GitHub.
-  const cloudOff = !account.isSuccess || account.data.cloudDisabled === true;
-  const [picked, setSource] = useState<Account["updateSource"]>("rivethub-cloud");
-  const source = cloudOff ? "github" : picked;
-  const [reports, setReports] = useState(true);
-  const needsEmail = source === "rivethub-cloud" && !signedInAs;
-  const canContinue = !account.isPending;
+function HarnessesStep({ onNext }: { onNext: () => void }) {
+  const client = useClient();
+  const qc = useQueryClient();
+  const harnesses = useHarnesses();
+  const [wiringIds, setWiringIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [notice, setNotice] = useState<{ kind: "info" | "error"; text: string } | null>(null);
 
-  function finish() {
-    update.mutate({ updateSource: source, crashReports: reports, usageCounts: reports });
-    onNext();
-  }
-  const signIn = useDeviceSignIn(finish);
-  const waiting = signIn.state.phase === "waiting" || signIn.state.phase === "starting";
+  const list = harnesses.data ? sortHarnesses(harnesses.data) : [];
+  const connectedCount = harnesses.data ? connectedHarnessCount(harnesses.data) : 0;
 
-  function next() {
-    if (needsEmail) void signIn.start();
-    else finish();
+  async function handleTileClick(h: HarnessStatus) {
+    if (wiringIds.has(h.id)) return;
+    const state = tileState(h);
+    if (state === "connected") {
+      setNotice({ kind: "info", text: `${h.name} is connected for capture and MCP.` });
+      return;
+    }
+
+    const parts = partsToConnect(h);
+    if (parts.length === 0) {
+      if (state === "manual") {
+        const detail = h.recall.detail || h.capture.detail;
+        setNotice({
+          kind: "info",
+          text: detail
+            ? `${h.name} cannot be wired automatically by rh (${detail}). Configure it manually or check Settings.`
+            : `${h.name} cannot be wired automatically by rh. Configure it manually or check Settings.`,
+        });
+      } else {
+        setNotice({ kind: "info", text: `${h.name} was not detected yet. Install it and connect anytime in Settings.` });
+      }
+      return;
+    }
+
+    setNotice(null);
+    setWiringIds((prev) => new Set(prev).add(h.id));
+    try {
+      for (const part of parts) {
+        await client.connectHarness(h.id, part, { dryRun: false });
+      }
+      await qc.invalidateQueries({ queryKey: keys.harnesses });
+      const refreshed = await harnesses.refetch();
+      const updated = refreshed.data?.find((item) => item.id === h.id);
+      if (updated && tileState(updated) === "connected") {
+        setNotice({ kind: "info", text: `${h.name} is connected for capture and MCP.` });
+      } else {
+        setNotice({ kind: "info", text: `Updated ${h.name}. Check Settings if another step is still needed.` });
+      }
+    } catch (error) {
+      await qc.invalidateQueries({ queryKey: keys.harnesses });
+      await harnesses.refetch();
+      const message = error instanceof Error ? error.message : "Something went wrong.";
+      setNotice({ kind: "error", text: `Couldn't connect ${h.name}: ${message}` });
+    } finally {
+      setWiringIds((prev) => {
+        const next = new Set(prev);
+        next.delete(h.id);
+        return next;
+      });
+    }
   }
 
   return (
-    <>
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,320px),1fr))] gap-4">
-        <section aria-labelledby="updates-q" className="flex flex-col gap-3.5 rounded-[14px] border border-border bg-card p-5">
-          <div className="flex flex-col gap-1">
-            <h2 id="updates-q" className="m-0 text-[16px] font-semibold">How do you want updates?</h2>
-            <span className="text-[13px] text-muted-foreground">{cloudOff ? "Free, with every feature." : "Both are free and get every feature."}</span>
-          </div>
-          {!cloudOff && (
-            <label
-              className={cx("flex cursor-pointer gap-3 rounded-[10px] p-3", source === "rivethub-cloud" ? "border-2 border-primary" : "border border-border")}
-              style={source === "rivethub-cloud" ? { background: "color-mix(in srgb, var(--primary) 8%, transparent)" } : undefined}
-            >
-              <input type="radio" name="updates" disabled={waiting} checked={source === "rivethub-cloud"} onChange={() => setSource("rivethub-cloud")} className="mt-[3px] accent-primary" />
-              <span className="flex flex-1 flex-col gap-2">
-                <span className="font-medium">From the RivetHub server, with an account</span>
-                <span className="text-[13px] leading-[1.45] text-muted-foreground">Approve this node in your browser using your RivetHub account. You get signed updates as we release them, and Beta if you want it.</span>
-                {source === "rivethub-cloud" && signedInAs && <span className="text-[13px]">Signed in as {signedInAs}.</span>}
+    <section aria-labelledby="welcome-harnesses-heading" className="flex flex-col">
+      <div className="mb-4 flex flex-wrap items-baseline justify-between gap-3">
+        <div>
+          <h1 id="welcome-harnesses-heading" className="m-0 text-[24px] leading-[1.2] font-semibold tracking-[-0.025em]">
+            Own your agent data
+          </h1>
+          <p className="m-0 mt-1 text-[13.5px] text-muted-foreground">
+            Connect harnesses. Wires capture and MCP for agents.
+          </p>
+        </div>
+        <span
+          className={cx(
+            "inline-flex items-center gap-1.5 text-[12px] font-medium whitespace-nowrap",
+            connectedCount > 0 ? "text-primary" : "text-muted-foreground",
+          )}
+        >
+          <Dot color={connectedCount > 0 ? "var(--primary)" : "var(--muted-foreground)"} size={7} />
+          {connectedCount} connected
+        </span>
+      </div>
 
+      {harnesses.isPending && <Loading label="Checking harnesses" />}
+      {harnesses.isError && <ErrorNote error={harnesses.error} />}
+      {!harnesses.isPending && !harnesses.isError && list.length === 0 && (
+        <p className="m-0 rounded-lg border border-dashed border-input px-4 py-3 text-[13px] text-muted-foreground">
+          No harnesses reported by this hub yet. You can continue as a standalone hub or connect harnesses later in Settings.
+        </p>
+      )}
+      {!harnesses.isPending && !harnesses.isError && list.length > 0 && (
+        <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-6">
+          {list.map((h) => {
+            const state = tileState(h);
+            const isWiring = wiringIds.has(h.id);
+            const label = tileStatusLabel(h, isWiring);
+            const isConnected = !isWiring && state === "connected";
+            return (
+              <button
+                key={h.id}
+                type="button"
+                data-harness={h.id}
+                data-state={isWiring ? "connecting" : state}
+                aria-pressed={isConnected}
+                aria-busy={isWiring || undefined}
+                onClick={() => void handleTileClick(h)}
+                className={cx(
+                  "flex flex-col items-center justify-center gap-1.5 rounded-[10px] px-2 py-3.5 text-center transition-[border-color,background-color] duration-150",
+                  isWiring && "border-[1.5px] border-dashed border-muted-foreground bg-card text-foreground",
+                  isConnected && "border-2 border-primary bg-selected text-foreground",
+                  !isWiring && state === "partial" && "border-[1.5px] border-input bg-card text-foreground hover:border-muted-foreground hover:bg-raised",
+                  !isWiring && (state === "ready" || state === "manual") && "border-[1.5px] border-border bg-card text-foreground hover:border-input hover:bg-raised",
+                  !isWiring && state === "not-found" && "border-[1.5px] border-border bg-card text-foreground opacity-55 hover:border-input hover:bg-raised hover:opacity-90",
+                )}
+              >
+                <span className={cx("grid size-6 place-items-center", isConnected ? "text-primary" : "text-muted-foreground")}>
+                  <HarnessIcon id={h.id} />
+                </span>
+                <span className="text-[12px] leading-[1.2] font-semibold">{h.name}</span>
+                <span className={cx("text-[10.5px]", isConnected ? "font-semibold text-primary" : "text-muted-foreground")}>
+                  {label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {notice && (
+        <p
+          role={notice.kind === "error" ? "alert" : "status"}
+          className={cx(
+            "m-0 mt-3 text-[13px]",
+            notice.kind === "error" ? "rounded-lg border border-error/40 px-3 py-2 text-error" : "text-muted-foreground",
+          )}
+        >
+          {notice.text}
+        </p>
+      )}
+
+      <footer className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+        <div className="text-[12.5px] text-muted-foreground">
+          <span>Don't see your harness? </span>
+          <a
+            href={CAPTURE_PLUGIN_GUIDE}
+            target="_blank"
+            rel="noreferrer"
+            className="font-medium text-muted-foreground underline decoration-input underline-offset-[3px] hover:text-primary hover:decoration-primary"
+          >
+            How to make a capture plugin
+          </a>
+        </div>
+        <div className="flex items-center gap-3.5">
+          <button type="button" className={linkBtnCls} onClick={onNext}>
+            No agents, just a hub
+          </button>
+          <Button variant="primary" size="md" className="px-4 py-2 font-semibold" onClick={onNext}>
+            Next
+          </Button>
+        </div>
+      </footer>
+    </section>
+  );
+}
+
+function WorkerModelsStep({ onBack, onNext }: { onBack: () => void; onNext: () => void }) {
+  const account = useAccount();
+  const modelJobs = useModelJobs();
+  const updateAccount = useUpdateAccount();
+  const signedInAs = account.data?.email;
+  const cloudOff = !account.isSuccess || account.data.cloudDisabled === true;
+
+  const [pickedMode, setPickedMode] = useState<"cloud" | "local">("cloud");
+  const mode: "cloud" | "local" = cloudOff ? "local" : pickedMode;
+
+  const detected = detectedLocalEndpoints(modelJobs.data);
+  const [chatInput, setChatInput] = useState<string | null>(null);
+  const [embedInput, setEmbedInput] = useState<string | null>(null);
+  const chatEndpoint = chatInput ?? detected.chat;
+  const embedEndpoint = embedInput ?? detected.embed;
+
+  const signIn = useDeviceSignIn(() => {
+    updateAccount.mutate({ updateSource: "rivethub-cloud" });
+    onNext();
+  });
+  const waiting = signIn.state.phase === "waiting" || signIn.state.phase === "starting";
+
+  const configuredRoles = (modelJobs.data ?? [])
+    .map((job) => describeMemoryRole(job, modelJobs.data ?? []))
+    .filter((reading) => reading.state !== "No model set" && reading.role !== "default");
+
+  const configSnippet = localModelConfigSnippet(chatEndpoint, embedEndpoint);
+
+  function handleNext() {
+    if (mode === "cloud" && !signedInAs) {
+      void signIn.start();
+      return;
+    }
+    onNext();
+  }
+
+  return (
+    <section aria-labelledby="welcome-models-heading" className="flex flex-col">
+      <div className="mb-4">
+        <h1 id="welcome-models-heading" className="m-0 text-[24px] leading-[1.2] font-semibold tracking-[-0.025em]">
+          Choose your worker models
+        </h1>
+        <p className="m-0 mt-1 text-[13.5px] text-muted-foreground">
+          Capture and keyword search need no model. Add models for summaries, topics, entities, and semantic search.
+        </p>
+      </div>
+
+      <div className="flex flex-col border-t border-border">
+        {!cloudOff && (
+          <div className="border-b border-border py-3.5">
+            <label className="flex cursor-pointer items-center gap-2.5">
+              <input
+                type="radio"
+                name="worker-models"
+                value="cloud"
+                disabled={waiting}
+                checked={mode === "cloud"}
+                onChange={() => setPickedMode("cloud")}
+                className="accent-primary"
+              />
+              <span className="font-semibold">Connect RivetHub Cloud</span>
+              <span className="ml-auto inline-flex items-center gap-1.5 text-[12px] font-medium whitespace-nowrap text-primary">
+                <Dot color="var(--primary)" size={7} />
+                {signedInAs ? "Signed in" : "Managed rivet-1 + rh-embed"}
               </span>
             </label>
-          )}
-          <label className={cx("flex cursor-pointer gap-3 rounded-[10px] p-3", source === "github" ? "border-2 border-primary" : "border border-border")}>
-            <input type="radio" name="updates" checked={source === "github"} onChange={() => { signIn.cancel(); setSource("github"); }} className="mt-[3px] accent-primary" />
-            <span className="flex flex-1 flex-col gap-1">
-              <span className="font-medium">From GitHub, no account</span>
-              <span className="text-[13px] leading-[1.45] text-muted-foreground">RivetHub checks the public releases and verifies each one's signature. Or build from the repo yourself.</span>
-            </span>
+            <div className="mt-1.5 flex flex-col gap-2.5 pl-6">
+              <p className="m-0 text-[13px] text-muted-foreground">
+                Sign in once in your browser to use managed worker models.
+              </p>
+              {signedInAs && <p className="m-0 text-[13px] text-foreground">Signed in as {signedInAs}.</p>}
+              {!signedInAs && mode === "cloud" && (
+                <>
+                  {!waiting && (
+                    <div>
+                      <Button size="sm" onClick={() => void signIn.start()}>
+                        Sign in with RivetHub
+                      </Button>
+                    </div>
+                  )}
+                  <DeviceApproval state={signIn.state} />
+                  {waiting && (
+                    <div>
+                      <Button size="sm" onClick={signIn.cancel}>
+                        Cancel
+                      </Button>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+        )}
+
+        <div className="border-b border-border py-3.5">
+          <label className="flex cursor-pointer items-center gap-2.5">
+            <input
+              type="radio"
+              name="worker-models"
+              value="local"
+              checked={mode === "local"}
+              onChange={() => {
+                signIn.cancel();
+                setPickedMode("local");
+              }}
+              className="accent-primary"
+            />
+            <span className="font-semibold">Run on local endpoints</span>
+            <span className="ml-auto text-[12px] text-muted-foreground">On your own hardware</span>
           </label>
-          <DeviceApproval state={signIn.state} />
-        </section>
-        <section aria-labelledby="crash-q" className="flex flex-col gap-3.5 rounded-[14px] border border-border bg-card p-5">
-          <div className="flex items-start gap-3">
-            <div className="flex flex-1 flex-col gap-1">
-              <h2 id="crash-q" className="m-0 text-[16px] font-semibold">Help fix crashes</h2>
-              <span className="text-[13px] leading-[1.45] text-muted-foreground">Send crash reports and anonymous usage counts. Your memory never leaves your hub.</span>
+          <div className="mt-3 flex flex-col gap-3 pl-6">
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <div>
+                <label htmlFor="welcome-chat-endpoint" className="mb-1 block text-[12px] text-muted-foreground">
+                  Local endpoint hosting <code className="font-mono text-foreground">rivet-1</code>
+                </label>
+                <input
+                  id="welcome-chat-endpoint"
+                  type="url"
+                  value={chatEndpoint}
+                  placeholder={DEFAULT_CHAT_ENDPOINT}
+                  onFocus={() => {
+                    signIn.cancel();
+                    setPickedMode("local");
+                  }}
+                  onChange={(e) => {
+                    signIn.cancel();
+                    setPickedMode("local");
+                    setChatInput(e.target.value);
+                  }}
+                  className="w-full rounded-[7px] border border-input bg-card px-2.5 py-2 font-mono text-[12px] text-foreground outline-none focus:border-primary"
+                />
+              </div>
+              <div>
+                <label htmlFor="welcome-embed-endpoint" className="mb-1 block text-[12px] text-muted-foreground">
+                  Local endpoint hosting <code className="font-mono text-foreground">rh-embed</code>
+                </label>
+                <input
+                  id="welcome-embed-endpoint"
+                  type="url"
+                  value={embedEndpoint}
+                  placeholder={DEFAULT_EMBED_ENDPOINT}
+                  onFocus={() => {
+                    signIn.cancel();
+                    setPickedMode("local");
+                  }}
+                  onChange={(e) => {
+                    signIn.cancel();
+                    setPickedMode("local");
+                    setEmbedInput(e.target.value);
+                  }}
+                  className="w-full rounded-[7px] border border-input bg-card px-2.5 py-2 font-mono text-[12px] text-foreground outline-none focus:border-primary"
+                />
+              </div>
             </div>
-            <label className="flex items-center gap-2 text-[13px]">
-              <span className="sr-only">Send crash reports</span>
-              <input type="checkbox" role="switch" checked={reports} onChange={(e) => setReports(e.target.checked)} className="size-5 accent-primary" />
-              {reports ? "On" : "Off"}
-            </label>
+
+            {mode === "local" && (
+              <div className="flex flex-col gap-2 text-[12.5px] text-muted-foreground">
+                {configuredRoles.length > 0 && (
+                  <p className="m-0">
+                    Currently configured on this hub:{" "}
+                    {configuredRoles.map((r) => `${r.name} (${r.modelLine})`).join(", ")}.
+                  </p>
+                )}
+                <p className="m-0">
+                  <code className="font-mono text-foreground">rh</code> reads local model endpoints from{" "}
+                  <code className="font-mono text-foreground">~/.rivethub/config.yaml</code> and cannot save them from this screen yet. Add this block and restart{" "}
+                  <code className="font-mono text-foreground">rh</code>:
+                </p>
+                <div className="flex items-start justify-between gap-2 rounded-lg border border-border bg-code px-3 py-2.5">
+                  <pre className="m-0 overflow-x-auto font-mono text-[12px] leading-[1.5] text-foreground">{configSnippet}</pre>
+                  <CopyButton text={configSnippet} />
+                </div>
+              </div>
+            )}
           </div>
-          <div className="grid grid-cols-2 gap-3 text-[13px]">
-            <div className="flex flex-col gap-1.5 rounded-[10px] bg-background p-3">
-              <span className="text-[12px] font-semibold text-success">SENT</span>
-              <span>Crash stack trace</span><span>rh version and OS</span><span>Which job failed</span><span>Counts like "12 sessions captured"</span>
-            </div>
-            <div className="flex flex-col gap-1.5 rounded-[10px] bg-background p-3">
-              <span className="text-[12px] font-semibold text-error">NEVER SENT</span>
-              <span>Session text or summaries</span><span>Topic or entity names</span><span>File paths or tokens</span><span>Your email</span>
-            </div>
-          </div>
-          <Link to="/settings/$section" params={{ section: "account" }} className="text-[13px]">See an example report</Link>
-        </section>
+        </div>
       </div>
+
       {signIn.state.phase === "failed" && <ErrorNote error={signIn.state.error} />}
-      <div className="flex flex-wrap justify-center gap-2.5">
-        <Button variant="primary" disabled={!canContinue || waiting} onClick={next} className="rounded-[10px] px-[22px] py-2.5 text-[14px] font-semibold">
-          {needsEmail ? "Sign in with your RivetHub account" : "Continue"}
-        </Button>
-        <Button onClick={() => { signIn.cancel(); update.mutate({ updateSource: "github", crashReports: reports, usageCounts: reports }); onNext(); }}>Continue with GitHub</Button>
-        {waiting && <Button onClick={signIn.cancel} className="rounded-[10px] px-[22px] py-2.5 text-[14px]">Cancel</Button>}
+
+      <p className="m-0 mt-3 text-[12.5px] text-muted-foreground">
+        Updates and crash reporting can be adjusted anytime in{" "}
+        <Link to="/settings/$section" params={{ section: "account" }} onClick={markWelcomed}>
+          Settings
+        </Link>
+        .
+      </p>
+
+      <footer className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+        <button
+          type="button"
+          className={linkBtnCls}
+          onClick={() => {
+            signIn.cancel();
+            onBack();
+          }}
+        >
+          ← Back
+        </button>
+        <div className="flex items-center gap-3.5">
+          <button
+            type="button"
+            className={linkBtnCls}
+            onClick={() => {
+              signIn.cancel();
+              onNext();
+            }}
+          >
+            Skip
+          </button>
+          <Button variant="primary" size="md" className="px-4 py-2 font-semibold" disabled={account.isPending || waiting} onClick={handleNext}>
+            Next
+          </Button>
+        </div>
+      </footer>
+    </section>
+  );
+}
+
+function BackfillStep({ onBack }: { onBack: () => void }) {
+  const harnesses = useHarnesses();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [selectedFile, setSelectedFile] = useState<{ name: string; size: number } | null>(null);
+
+  const candidates = backfillCandidates(harnesses.data ?? []);
+
+  return (
+    <section aria-labelledby="welcome-backfill-heading" className="flex flex-col">
+      <div className="mb-4">
+        <h1 id="welcome-backfill-heading" className="m-0 text-[24px] leading-[1.2] font-semibold tracking-[-0.025em]">
+          Backfill past data
+        </h1>
+        <p className="m-0 mt-1 text-[13.5px] text-muted-foreground">
+          Import existing sessions from installed harnesses or from an export file.
+        </p>
       </div>
-    </>
+
+      <div className="mb-2 font-mono text-[11px] tracking-[0.06em] text-muted-foreground uppercase">
+        From harnesses
+      </div>
+      <div className="mb-5 border-t border-border">
+        {candidates.length > 0 ? (
+          candidates.map((h) => {
+            const state = tileState(h);
+            const command = "rh backfill";
+            return (
+              <div key={h.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-border py-2.5">
+                <div className="flex min-w-0 flex-wrap items-baseline gap-2">
+                  <span className="font-semibold text-foreground">{h.name}</span>
+                  <span className="text-[12.5px] text-muted-foreground">
+                    {state === "connected" ? "Connected" : "Detected"}
+                    {h.path ? ` · ${h.path}` : ""}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <code className="rounded bg-code px-2 py-0.5 font-mono text-[12px] text-foreground">{command}</code>
+                  <CopyButton text={command} label="Copy" />
+                </div>
+              </div>
+            );
+          })
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border py-3 text-[13px] text-muted-foreground">
+            <span>No harnesses detected yet. Run this command in a terminal once a harness is installed:</span>
+            <div className="flex items-center gap-2">
+              <code className="rounded bg-code px-2 py-0.5 font-mono text-[12px] text-foreground">rh backfill</code>
+              <CopyButton text="rh backfill" label="Copy" />
+            </div>
+          </div>
+        )}
+        <p className="m-0 mt-2 text-[12px] text-muted-foreground">
+          Backfill runs from the <code className="font-mono text-foreground">rh</code> CLI today. Run <code className="font-mono text-foreground">rh backfill</code> in a terminal to import existing history.
+        </p>
+      </div>
+
+      <div className="mb-2 font-mono text-[11px] tracking-[0.06em] text-muted-foreground uppercase">
+        From export
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed border-input bg-card px-3.5 py-3">
+        <div>
+          <div className="text-[13px] font-semibold text-foreground">Import a file</div>
+          <div className="text-[12px] text-muted-foreground">
+            Receive a RivetHub share bundle or inspect an exported file for CLI import
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            to="/receive"
+            onClick={markWelcomed}
+            className="inline-flex items-center justify-center rounded-lg border border-border bg-background px-3 py-1.5 text-[12.5px] font-medium text-foreground hover:bg-raised hover:no-underline"
+          >
+            Receive bundle
+          </Link>
+          <input
+            ref={fileInputRef}
+            type="file"
+            aria-label="Choose export file"
+            accept=".jsonl,.json,.tar,.gz,.tgz,.zip,.rhbundle"
+            className="sr-only"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) setSelectedFile({ name: file.name, size: file.size });
+            }}
+          />
+          <Button size="md" onClick={() => fileInputRef.current?.click()}>
+            {selectedFile ? selectedFile.name : "Choose file"}
+          </Button>
+        </div>
+      </div>
+
+      {selectedFile && (
+        <div role="status" className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-code px-3 py-2 text-[12.5px] text-muted-foreground">
+          <span>
+            Selected <strong className="font-medium text-foreground">{selectedFile.name}</strong> ({formatBytes(selectedFile.size)}). Import bundles from a terminal with{" "}
+            <code className="font-mono text-foreground">rh memory receive</code> or open{" "}
+            <Link to="/receive" onClick={markWelcomed}>
+              Receive
+            </Link>
+            .
+          </span>
+        </div>
+      )}
+
+      <footer className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+        <button type="button" className={linkBtnCls} onClick={onBack}>
+          ← Back
+        </button>
+        <Link
+          to="/"
+          onClick={markWelcomed}
+          className="inline-flex items-center justify-center rounded-lg bg-primary px-4 py-2 text-[13px] font-semibold text-primary-foreground hover:brightness-110 hover:no-underline"
+        >
+          Open Home
+        </Link>
+      </footer>
+    </section>
   );
 }

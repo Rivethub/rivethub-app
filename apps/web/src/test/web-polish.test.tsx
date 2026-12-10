@@ -140,14 +140,14 @@ describe("the first-run screen on a live hub", () => {
   it("opens on a hub no tool has sent a session to", async () => {
     localStorage.removeItem("rivethub.welcomed");
     renderWith("/", c => live(c, "not-connected"));
-    expect(await screen.findByRole("heading", { name: "Welcome to RivetHub" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Own your agent data" })).toBeInTheDocument();
   });
 
   it("does not open on a hub that is already capturing, even in a browser that has not seen it", async () => {
     localStorage.removeItem("rivethub.welcomed");
     renderWith("/", c => live(c, "receiving"));
     expect(await screen.findByRole("region", { name: /What changed/ })).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "Welcome to RivetHub" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Own your agent data" })).not.toBeInTheDocument();
   });
 });
 
