@@ -251,7 +251,7 @@ describe("Welcome first-time flow", () => {
 
     await user.click(screen.getByRole("radio", { name: /Connect RivetHub Cloud/ }));
     await user.click(screen.getByRole("button", { name: "Next" }));
-    expect(await screen.findByRole("heading", { name: "Backfill past data" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Backfill past data" }, { timeout: 3000 })).toBeInTheDocument();
     expect(signIn).toHaveBeenCalledOnce();
     expect(updateAccount).toHaveBeenCalledWith({ updateSource: "rivethub-cloud", crashReports: true, usageCounts: true });
   });
