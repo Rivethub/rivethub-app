@@ -31,6 +31,6 @@ describe("memory deep links", () => {
     render(<App client={client} history={history} />);
     expect(await screen.findByRole("heading", { level: 1, name: /Retention to 14 days/ })).toBeInTheDocument();
     expect(history.location.pathname).toBe("/sessions/s-retention");
-    expect(screen.queryByRole("heading", { name: "Welcome to RivetHub" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Own your agent data" })).not.toBeInTheDocument();
   });
 });
