@@ -10,6 +10,13 @@ const PAGE_SIZE = 50;
 export const SHARED_HARNESS = "shared";
 
 
+/** A session from a source rh has no harness for, such as `grok.com:<id>`, is named by that source. A received session keeps its origin instead. */
+function sourceOf(row: Pick<wire.CatalogRow, "id" | "origin">): string | undefined {
+  if (row.origin) return undefined;
+  const colon = row.id.indexOf(":");
+  return colon > 0 ? row.id.slice(0, colon) : undefined;
+}
+
 type RowFields = Omit<wire.CatalogRow, "visibility" | "parentId" | "childCount"> & Partial<Pick<wire.CatalogRow, "parentId" | "childCount">>;
 
 
@@ -17,7 +24,7 @@ export function mapRow(row: RowFields, visibility: Visibility): SessionSummaryRo
   return strip<SessionSummaryRow>({
     id: sessionId(row.id),
     title: displayTitle(row.title, row.id),
-    harness: row.harness ?? SHARED_HARNESS,
+    harness: row.harness ?? sourceOf(row) ?? SHARED_HARNESS,
     origin: row.origin ? strip<SessionOrigin>({ author: row.origin.author, verification: row.origin.verification }) : undefined,
     owner: row.owner,
     startedAt: row.startedAt,

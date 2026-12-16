@@ -96,6 +96,14 @@ describe("entities mapping", () => {
     expect(article.freshness).toBe("live");
   });
 
+  it("reads an article whose session comes from a source with no harness, and names it by that source", async () => {
+    const { harness: _harness, ...row } = body.entityArticleBody.sessions[0]!;
+    const sourced = { ...row, id: "grok.com:12303720-695e-4c4f-9a0b-6c2d1d1f0a11" };
+    const { client } = rh({ "GET /api/entities/nas-01": { ...body.entityArticleBody, sessions: [sourced] } });
+    const article = await client.methods.entity!("nas-01" as EntityId);
+    expect(article.sessions[0]).toMatchObject({ id: sourced.id, harness: "grok.com" });
+  });
+
   it("sends a fact edit without an id for a new fact", async () => {
     const { client, calls } = rh({ "PUT /api/entities/nas-01/facts": { id: "f-9", key: "k", value: "v", since: "2026-11-06T00:00:00Z", pinned: false, sources: [] } });
     await client.methods.setFact!("nas-01" as EntityId, { key: "k", value: "v", pinned: false });

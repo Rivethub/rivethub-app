@@ -169,7 +169,7 @@ describe("Welcome first-time flow", () => {
 
     await user.clear(chatInput);
     await user.type(chatInput, "http://127.0.0.1:8088/v1");
-    expect(screen.getByText(/provider: http:\/\/127\.0\.0\.1:8088\/v1/)).toBeInTheDocument();
+    expect(screen.getByText(/base_url: http:\/\/127\.0\.0\.1:8088\/v1/)).toBeInTheDocument();
     expect(screen.getByText(/cannot save them from this screen yet/)).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Next" }));
@@ -181,6 +181,7 @@ describe("Welcome first-time flow", () => {
     const fileInput = screen.getByLabelText("Choose bundle file");
     await user.upload(fileInput, new File(["bundle"], "team.rhbundle", { type: "application/octet-stream" }));
     expect(screen.getByRole("status")).toHaveTextContent(/Selected team\.rhbundle/);
+    expect(screen.getByRole("status")).toHaveTextContent("rh memory ingest-bundle team.rhbundle");
 
     expect(localStorage.getItem("rivethub.welcomed")).toBeNull();
     await user.click(screen.getByRole("link", { name: "Open Home" }));
@@ -253,5 +254,28 @@ describe("Welcome first-time flow", () => {
     expect(await screen.findByRole("heading", { name: "Backfill past data" })).toBeInTheDocument();
     expect(signIn).toHaveBeenCalledOnce();
     expect(updateAccount).toHaveBeenCalledWith({ updateSource: "rivethub-cloud", crashReports: true, usageCounts: true });
+  });
+
+  it("saves the crash report choice when the step is left through the step list", async () => {
+    const updateAccount = vi.fn(async () => {});
+    const { user } = renderWelcome({
+      account: async () => ({
+        updateSource: "github",
+        channel: "stable",
+        autoDownload: true,
+        version: "0.8.20",
+        crashReports: true,
+        usageCounts: true,
+      }),
+      modelJobs: async () => [],
+      updateAccount,
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Next" }));
+    await user.click(await screen.findByRole("switch", { name: /Send crash reports/ }));
+    await user.click(screen.getByRole("button", { name: "3. Backfill" }));
+
+    expect(await screen.findByRole("heading", { name: "Backfill past data" })).toBeInTheDocument();
+    expect(updateAccount).toHaveBeenCalledWith({ crashReports: false, usageCounts: false });
   });
 });
