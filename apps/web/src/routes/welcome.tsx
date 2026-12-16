@@ -455,7 +455,7 @@ function WorkerModelsStep({ onBack, onNext }: { onBack: () => void; onNext: () =
                 </div>
                 <div>
                   <label htmlFor="welcome-embed-endpoint" className="mb-1 block text-[12px] text-muted-foreground">
-                    Local endpoint hosting <code className="font-mono text-foreground">rh-embed</code>
+                    Local endpoint hosting <code className="font-mono text-foreground">rh-embed-1</code>
                   </label>
                   <input
                     id="welcome-embed-endpoint"
