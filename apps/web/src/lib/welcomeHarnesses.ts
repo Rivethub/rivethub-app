@@ -169,13 +169,17 @@ export function localModelConfigSnippet(chatEndpoint: string, embedEndpoint: str
   const chat = chatEndpoint.trim() || DEFAULT_CHAT_ENDPOINT;
   const embed = embedEndpoint.trim() || DEFAULT_EMBED_ENDPOINT;
   return [
+    "providers:",
+    "  local:",
+    "    type: openai-compatible",
+    `    base_url: ${chat}`,
+    "    model: rivet-1",
     "memory:",
     "  models:",
     "    default:",
-    `      provider: ${chat}`,
-    "      model: rivet-1",
+    "      provider: local",
     "    embedder:",
-    `      provider: ${embed}`,
-    "      model: rh-embed",
+    `      endpoint: ${embed}`,
+    "      model: rh-embed-1",
   ].join("\n");
 }

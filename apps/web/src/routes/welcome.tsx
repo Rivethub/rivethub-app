@@ -545,7 +545,10 @@ function WorkerModelsStep({ onBack, onNext }: { onBack: () => void; onNext: () =
               type="checkbox"
               role="switch"
               checked={reports}
-              onChange={(e) => setReportsChoice(e.target.checked)}
+              onChange={(e) => {
+                setReportsChoice(e.target.checked);
+                updateAccount.mutate({ crashReports: e.target.checked, usageCounts: e.target.checked });
+              }}
               className="accent-primary"
             />
             <span>Send crash reports and anonymous usage counts (no session text)</span>
@@ -689,8 +692,8 @@ function BackfillStep({ hubOnly, onBack }: { hubOnly: boolean; onBack: () => voi
       {selectedFile && (
         <div role="status" className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-code px-3 py-2 text-[12.5px] text-muted-foreground">
           <span>
-            Selected <strong className="font-medium text-foreground">{selectedFile.name}</strong> ({formatBytes(selectedFile.size)}). Import bundles from a terminal with{" "}
-            <code className="font-mono text-foreground">rh memory receive</code> or open{" "}
+            Selected <strong className="font-medium text-foreground">{selectedFile.name}</strong> ({formatBytes(selectedFile.size)}). Import it from a terminal with{" "}
+            <code className="font-mono text-foreground">rh memory ingest-bundle {selectedFile.name}</code>. For a share code, open{" "}
             <Link to="/receive" onClick={markWelcomed}>
               Receive
             </Link>

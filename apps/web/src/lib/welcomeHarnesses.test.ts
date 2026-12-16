@@ -134,9 +134,21 @@ describe("welcomeHarnesses state machine", () => {
     expect(detectedLocalEndpoints([{ role: "default", provider: "claude-cli", model: "opus", inheritsDefault: false, health: "healthy", detail: "", queued: 0 }])).toEqual({ chat: "", embed: "" });
 
     const yaml = localModelConfigSnippet("http://127.0.0.1:9000/v1", "");
-    expect(yaml).toContain("provider: http://127.0.0.1:9000/v1");
-    expect(yaml).toContain("model: rivet-1");
-    expect(yaml).toContain("provider: http://127.0.0.1:8081/v1");
-    expect(yaml).toContain("model: rh-embed");
+    expect(yaml).toBe(
+      [
+        "providers:",
+        "  local:",
+        "    type: openai-compatible",
+        "    base_url: http://127.0.0.1:9000/v1",
+        "    model: rivet-1",
+        "memory:",
+        "  models:",
+        "    default:",
+        "      provider: local",
+        "    embedder:",
+        "      endpoint: http://127.0.0.1:8081/v1",
+        "      model: rh-embed-1",
+      ].join("\n"),
+    );
   });
 });
