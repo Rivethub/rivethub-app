@@ -386,7 +386,7 @@ export const entityArticle = entitySummary.extend({
       id: z.string().min(1),
       title: z.string(),
       owner: nullish(z.string()),
-      harness: z.string(),
+      harness: nullish(z.string()),
       startedAt: timeSchema,
       endedAt: nullish(timeSchema),
       messageCount: z.number(),

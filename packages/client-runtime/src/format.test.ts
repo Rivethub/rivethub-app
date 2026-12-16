@@ -6,6 +6,7 @@ import { ago, dayLabel, filingCreatesTopic, filingTopicName, harnessNames, local
 describe("format", () => {
   it("names every tool rh lists as rh names it", () => {
     expect(["opencode", "dsh", "kimi", "omp", "hermes", "cowork"].map((id) => harnessNames[id])).toEqual(["OpenCode", "DeepSeek Harness", "Kimi Code", "Oh My Pi", "Hermes", "Claude Cowork"]);
+    expect(["grokbot", "grok.com"].map((id) => harnessNames[id])).toEqual(["Grokbot", "Grok (web)"]);
   });
 
   const now = new Date(2026, 10, 11, 15, 30);

@@ -10,6 +10,10 @@ allowBuilds:
   # electron-builder's Windows installer helper; Linux packaging never runs it.
   electron-winstaller: false
 
+minimumReleaseAgeExclude:
+  - node-gyp@13.2.0
+  - tar@8.1.6
+
 overrides:
   "@jest/reporters>glob": 14.0.6
   "jest-config>glob": 14.0.6
@@ -19,3 +23,6 @@ overrides:
   "@expo/fingerprint>minimatch": 11.0.9
   "@electron/universal@2>minimatch": 11.0.9
   "app-builder-lib>minimatch": 11.0.9
+  # tar < 8 has high-severity advisories. node-gyp 12 streams into tar 7's extract(); 13.2 uses tar 8.
+  tar: 8.1.6
+  "@electron/rebuild>node-gyp": 13.2.0
