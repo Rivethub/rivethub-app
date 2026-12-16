@@ -104,8 +104,19 @@ export function connectedHarnessCount(harnesses: readonly HarnessStatus[]): numb
   return harnesses.filter((h) => tileState(h) === "connected").length;
 }
 
+/** Harnesses supported by `rh capture backfill` (mirrors `capture::backfill::HARNESSES`). */
+const BACKFILL_SUPPORTED = new Set<string>([
+  "claude-code",
+  "grok-build",
+  "opencode",
+  "codex",
+  "dsh",
+  "antigravity",
+]);
+
 export function backfillCandidates(harnesses: readonly HarnessStatus[]): HarnessStatus[] {
   return sortHarnesses(harnesses).filter((h) => {
+    if (!BACKFILL_SUPPORTED.has(h.id)) return false;
     const state = tileState(h);
     return h.found || state === "connected" || state === "partial";
   });

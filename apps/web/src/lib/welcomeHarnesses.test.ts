@@ -114,7 +114,7 @@ describe("welcomeHarnesses state machine", () => {
 
     expect(sortHarnesses(list).map((h) => h.id)).toEqual(["claude-code", "codex", "opencode", "hermes", "pi"]);
     expect(connectedHarnessCount(list)).toBe(1);
-    expect(backfillCandidates(list).map((h) => h.id)).toEqual(["claude-code", "codex", "opencode", "hermes"]);
+    expect(backfillCandidates(list).map((h) => h.id)).toEqual(["claude-code", "codex", "opencode"]);
   });
 
   it("provides icons for all known harnesses and a fallback for unknown ids", () => {
