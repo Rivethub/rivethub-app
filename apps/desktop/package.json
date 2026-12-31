@@ -22,11 +22,11 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@playwright/test": "1.65.2",
+    "@playwright/test": "1.66.1",
     "@rivethub/shared": "workspace:*",
     "@rivethub/web": "workspace:*",
-    "@types/node": "22.20.7",
-    "electron": "45.6.1",
+    "@types/node": "22.20.8",
+    "electron": "45.8.2",
     "electron-builder": "26.18.1",
     "esbuild": "0.28.2",
     "typescript": "~7.0.2",
